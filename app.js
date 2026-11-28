@@ -4427,21 +4427,21 @@ if (cmd === 'marathon') {
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const activeOvens = new Set();
 if (cmd === "oven") {
-    if (activeOvens.has(message.author.id)) {
-        return message.reply("Dein Ofen läuft bereits! Konzentrier dich auf deinen aktuellen Keks.");
+    if (activeOvens.has(msg.author.id)) {
+        return msg.reply("Dein Ofen läuft bereits! Konzentrier dich auf deinen aktuellen Keks.");
     }
-    activeOvens.add(message.author.id);
-    const countdownMsg = await message.reply("Versuche nach 10 Sekunden zu stoppen, damit der Keks nicht verbrennt. (Start in 3)");
+    activeOvens.add(msg.author.id);
+    const countdownMsg = await msg.reply("Versuche nach 10 Sekunden zu stoppen, damit der Keks nicht verbrennt. (Start in 3)");
     await sleep(1000);
     await countdownMsg.edit("Versuche nach 10 Sekunden zu stoppen, damit der Keks nicht verbrennt. (Start in 2)");
     await sleep(1000);
     await countdownMsg.edit("Versuche nach 10 Sekunden zu stoppen, damit der Keks nicht verbrennt. (Start in 1)");
     await sleep(1000);
     await countdownMsg.edit("Versuche nach 10 Sekunden zu stoppen, damit der Keks nicht verbrennt. (Start)");
-    await message.channel.send("Start!");
+    await msg.channel.send("Start!");
     const startTime = Date.now();
-    const filter = (m) => m.author.id === message.author.id;
-    const collector = message.channel.createMessageCollector({
+    const filter = (m) => m.author.id === msg.author.id;
+    const collector = msg.channel.createMessageCollector({
         filter,
         max: 1,
         time: 20000
@@ -4460,9 +4460,9 @@ if (cmd === "oven") {
         }
     });
     collector.on("end", async (collected, reason) => {
-        activeOvens.delete(message.author.id);
+        activeOvens.delete(msg.author.id);
         if (reason === "time" && collected.size === 0) {
-            await message.channel.send(`<@${message.author.id}> Dein Keks ist in Flammen aufgegangen!`);
+            await msg.channel.send(`<@${msg.author.id}> Dein Keks ist in Flammen aufgegangen!`);
         }
     });
 }
