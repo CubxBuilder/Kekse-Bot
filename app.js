@@ -4468,15 +4468,14 @@ if (cmd === "oven") {
         } else {
             await userMsg.reply(`:fire: Ajajaj, hier riechts ein bisschen verkokelt (${elapsedSec}s, ${diffSec}s zu viel)`);
         }
-    });
-    collector.on("end", async (collected, reason) => {
-        activeOvens.delete(msg.author.id);
-        if (reason === "time" && collected.size === 0) {
-            await msg.channel.send(`<@${msg.author.id}> Dein Keks ist in Flammen aufgegangen!`);
-        }
-    });
-}
-  }
+      });
+      collector.on("end", async (collected, reason) => {
+          activeOvens.delete(msg.author.id);
+          if (reason === "time" && collected.size === 0) {
+              await msg.channel.send(`<@${msg.author.id}> Dein Keks ist in Flammen aufgegangen!`);
+          }
+      });
+    }
   });
 }
 const AUDIT_CONSOLE_TEXT = {
