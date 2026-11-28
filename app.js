@@ -5381,6 +5381,23 @@ async function loadCounting() {
 async function saveCounting() {
   await setCouData("counting", countingData);
 }
+function nextMilestone(score) {
+  if (score < 10) return 10;
+  if (score < 90) return (Math.floor(score / 10) + 1) * 10;
+  if (score < 900) return (Math.floor(score / 100) + 1) * 100;
+  if (score < 100000) return (Math.floor(score / 1000) + 1) * 1000;
+  return null;
+}
+function getMilestonesBetween(previousScore, score) {
+  const list = [];
+  let milestone = nextMilestone(previousScore);
+  while (milestone !== null && milestone <= score) {
+    const reward = getMilestoneReward(milestone);
+    if (reward) list.push({ score: milestone, reward });
+    milestone = nextMilestone(milestone);
+  }
+  return list;
+}
 function getMilestoneReward(score) {
   if (score < 10) return null;
   if (score <= 90) return score % 10 === 0 ? score : null;
@@ -5403,29 +5420,29 @@ export async function initCounting(client) {
       .setTimestamp();
     await logChannel.send({ embeds: [logEmbed] }).catch(() => {});
   };
-  const checkMilestone = async (userId, channel) => {
+  async function checkMilestone(userId, channel, previousScore) {
     const score = countingData.scoreboard[userId];
-    const reward = getMilestoneReward(score);
-    if (!reward) return;
     countingData.milestonesClaimed = countingData.milestonesClaimed || {};
-    const claimKey = `${userId}_${score}`;
-    if (countingData.milestonesClaimed[claimKey]) return;
-    countingData.milestonesClaimed[claimKey] = true;
-    const mileUserData = (await getEcoData(userId)) || {};
-    mileUserData.balance = (mileUserData.balance || 0) + reward;
-    await logTransaction(
-      userId,
-      reward,
-      "plus",
-      `Counting Meilenstein ${score}`,
-    );
-    await setEcoData(userId, mileUserData);
-    await channel
-      .send(
-        `:tada: <@${userId}> hat **${score} Zählungen** erreicht und erhält **${reward} Kekse** als Belohnung!`,
-      )
-      .catch(() => {});
-  };
+    for (const milestone of getMilestonesBetween(previousScore, score)) {
+      const claimKey = `${userId}_${milestone.score}`;
+      if (countingData.milestonesClaimed[claimKey]) continue;
+      countingData.milestonesClaimed[claimKey] = true;
+      const mileUserData = (await getEcoData(userId)) || {};
+      mileUserData.balance = (mileUserData.balance || 0) + milestone.reward;
+      await logTransaction(
+        userId,
+        milestone.reward,
+        "plus",
+        `Counting Meilenstein ${milestone.score}`,
+      );
+      await setEcoData(userId, mileUserData);
+      await channel
+        .send(
+          `:tada: <@${userId}> hat **${milestone.score} Zählungen** erreicht und erhält **${milestone.reward} Kekse** als Belohnung!`,
+        )
+        .catch(function () {});
+    }
+  }
   const handleCountingInner = async (msg, syncMode = false) => {
     if (msg.author.bot) return;
     if (msg.channel.id !== config.channels.counting) return;
@@ -5631,6 +5648,7 @@ export async function initCounting(client) {
     countingData.lastCountingTime = msg.createdTimestamp;
     if (!excludedUsers.includes(msg.author.id)) {
       countingData.scoreboard[msg.author.id] ??= 0;
+      const previousScore = countingData.scoreboard[msg.author.id];
       countingData.scoreboard[msg.author.id]++;
       if (
         member &&
@@ -5639,7 +5657,7 @@ export async function initCounting(client) {
       ) {
         countingData.scoreboard[msg.author.id]++;
       }
-      await checkMilestone(msg.author.id, msg.channel);
+      await checkMilestone(msg.author.id, msg.channel, previousScore);
     }
     countingData.lastMessageId = msg.id;
     if (!syncMode) msg.react("✅").catch(() => {});
