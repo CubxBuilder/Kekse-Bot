@@ -4424,6 +4424,48 @@ if (cmd === 'marathon') {
         isMarathonRunning = false;
     }
   }
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const activeOvens = new Set();
+if (cmd === "oven") {
+    if (activeOvens.has(message.author.id)) {
+        return message.reply("Dein Ofen läuft bereits! Konzentrier dich auf deinen aktuellen Keks.");
+    }
+    activeOvens.add(message.author.id);
+    const countdownMsg = await message.reply("Versuche nach 10 Sekunden zu stoppen, damit der Keks nicht verbrennt. (Start in 3)");
+    await sleep(1000);
+    await countdownMsg.edit("Versuche nach 10 Sekunden zu stoppen, damit der Keks nicht verbrennt. (Start in 2)");
+    await sleep(1000);
+    await countdownMsg.edit("Versuche nach 10 Sekunden zu stoppen, damit der Keks nicht verbrennt. (Start in 1)");
+    await sleep(1000);
+    await countdownMsg.edit("Versuche nach 10 Sekunden zu stoppen, damit der Keks nicht verbrennt. (Start)");
+    await message.channel.send("Start!");
+    const startTime = Date.now();
+    const filter = (m) => m.author.id === message.author.id;
+    const collector = message.channel.createMessageCollector({
+        filter,
+        max: 1,
+        time: 20000
+    });
+    collector.on("collect", async (userMsg) => {
+        const elapsedMs = Date.now() - startTime;
+        const elapsedSec = (elapsedMs / 1000).toFixed(2);
+        const diffMs = Math.abs(elapsedMs - 10000);
+        const diffSec = (diffMs / 1000).toFixed(2);
+        if (diffMs <= 150) {
+            await userMsg.reply(`:cookie: Glückwunsch! Ein perfekter Keks! (${elapsedSec}s, Abweichung: ${diffMs}ms)`);
+        } else if (elapsedMs < 9850) {
+            await userMsg.reply(`:flatbread: es scheint als wäre der Keks noch roh (${elapsedSec}s, ${diffSec}s zu wenig)`);
+        } else {
+            await userMsg.reply(`:fire: Ajajaj, hier riechts ein bisschen verkokelt (${elapsedSec}s, ${diffSec}s zu viel)`);
+        }
+    });
+    collector.on("end", async (collected, reason) => {
+        activeOvens.delete(message.author.id);
+        if (reason === "time" && collected.size === 0) {
+            await message.channel.send(`<@${message.author.id}> Dein Keks ist in Flammen aufgegangen!`);
+        }
+    });
+}
   });
 }
 const AUDIT_CONSOLE_TEXT = {
