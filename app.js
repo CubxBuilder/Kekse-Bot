@@ -4381,13 +4381,14 @@ export function initAdminFun(client) {
   let isMarathonRunning = false;
   let lastCountingEasterEggDate = "";
   client.on("messageCreate", async (msg) => {
-  if (msg.channel.id === config.channels.counting && !msg.author.bot) {
+  if (msg.channel.id === config.channels.counting && !msg.author.bot && /^\d+$/.test(msg.content.trim())) {
       const now = new Date();
       const today = now.toDateString();
       if (now.getHours() === 0 && now.getMinutes() === 0 && lastCountingEasterEggDate !== today) {
           lastCountingEasterEggDate = today;
           await msg.reply("Hast du nichts besseres zu tun als um 00:00 Uhr auf einem Discord Server Zahlen in einen Channel zu schreiben?");
       }
+      return;
     }
     if (!msg.content.startsWith("!")) return;
     const args = msg.content.slice(1).split(/\s+/);
