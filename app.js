@@ -11427,6 +11427,7 @@ app.post(
     }
   },
 );
+const RETENTION_MS = 365 * 86400000;
 const PURGE_ROLE_IDS = [
   config.roles.economy,
   config.roles.giveawayDouble,
