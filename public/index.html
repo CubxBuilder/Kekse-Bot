@@ -965,65 +965,113 @@
             z-index: 1;
             background: var(--bg-surface);
         }
-#console-form {
-            flex-shrink: 0;
+#terminal {
+            flex: 1;
             display: flex;
             flex-direction: column;
-            gap: 6px;
+            min-height: 0;
+        }
+        #terminal #console {
+            border-bottom: none;
+            border-bottom-left-radius: 0;
+            border-bottom-right-radius: 0;
+        }
+        #console-form {
+            position: relative;
+            flex-shrink: 0;
+            background: rgba(0, 0, 0, 0.85);
+            border: 1px solid var(--border);
+            border-top-color: #1c1c1c;
+            border-radius: 0 0 var(--radius-sm) var(--radius-sm);
         }
         .console-input {
             display: flex;
             align-items: center;
             gap: 8px;
+            padding: 6px 10px;
         }
         .console-prompt {
-            color: var(--text-secondary);
+            color: #4ade80;
             font-family: "Courier New", monospace;
+            font-size: 13px;
         }
         #console-command {
             flex: 1;
             min-width: 0;
-            padding: 7px 10px;
-            background: var(--bg-input);
-            border: 1px solid var(--border);
-            border-radius: var(--radius-sm);
-            color: white;
+            padding: 0;
+            background: transparent;
+            border: none;
+            outline: none;
+            color: #ffffff;
+            caret-color: #4ade80;
             font-family: "Courier New", monospace;
             font-size: 13px;
-            outline: none;
         }
-        #console-command:focus {
-            border-color: #888;
-        }
-        #console-send {
-            padding: 7px 12px;
+        #console-tab {
+            display: none;
+            padding: 2px 8px;
             background: #22222a;
             border: 1px solid var(--border);
             border-radius: var(--radius-sm);
+            font-size: 0.8rem;
+            cursor: pointer;
+        }
+        #console-suggest {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 100%;
+            max-height: 220px;
+            overflow-y: auto;
+            background: #0f0f0f;
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+            z-index: 20;
+        }
+        .suggest-title {
+            position: sticky;
+            top: 0;
+            padding: 5px 10px;
+            background: #0f0f0f;
+            border-bottom: 1px solid var(--border);
+            font-size: 0.68rem;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: var(--text-secondary);
+        }
+        .suggest-item {
+            display: flex;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 5px 10px;
             font-size: 0.78rem;
             cursor: pointer;
         }
-        #console-send:disabled {
-            opacity: 0.4;
-            cursor: wait;
+        .suggest-item.active,
+        .suggest-item:hover {
+            background: #22222a;
         }
-        #console-result {
-            max-height: 140px;
-            overflow: auto;
-            padding: 8px 10px;
-            background: var(--bg-input);
-            border: 1px solid var(--border);
-            border-radius: var(--radius-sm);
+        .suggest-main {
+            font-weight: 600;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .suggest-sub {
+            color: var(--text-muted);
+            font-size: 0.7rem;
+            white-space: nowrap;
             font-family: "Courier New", monospace;
-            font-size: 0.75rem;
-            white-space: pre-wrap;
-            overflow-wrap: anywhere;
+        }
+        .suggest-empty {
+            padding: 8px 10px;
+            font-size: 0.78rem;
             color: var(--text-secondary);
         }
-        #console-result.error {
-            color: #f87171;
-        }
-        @media (max-width: 600px) {
+        @media (pointer: coarse) {
+            #console-tab {
+                display: inline-block;
+            }
             #console-command {
                 font-size: 16px;
             }
@@ -1499,76 +1547,357 @@
             closeAccountDialog();
             currentChallengeId = null;
         }
-const consoleHistory = [];
+const CONSOLE_SPEC = {
+            help: { slots: [] },
+            mod: { actions: { ban: ["member", "text"], unban: ["banned", "text"], kick: ["member", "text"], timeout: ["member", "duration", "text"], untimeout: ["member", "text"], warn: ["user", "text"], unwarn: ["user", "number"], warns: ["user"] } },
+            bank: { actions: { add: ["account", "number"], remove: ["account", "number"], see: ["user"], block: ["account"], unblock: ["account"], get: [], wage: [] } },
+            rank: { actions: { promote: ["member"], demote: ["member"] } },
+            xp: { actions: { add: ["member", "number"], remove: ["member", "number"] } },
+            srank: { actions: { promote: ["member"], demote: ["member"], kick: ["member"], add: ["member"], remove: ["member"] } },
+            clear: { slots: ["channel"], rest: "user" },
+            deldata: { slots: ["user"] },
+            msg: { actions: { send: ["channel", "text"], embed: ["channel", "text", "text", "color"], dm: ["member", "text"], reply: ["channel", "text", "text"], changelog: [] } },
+            panel: { actions: { ticket: ["channel"], rules: ["channel"], verify: ["channel"], dashboard: ["channel"], daily: ["channel", "text", "text"] } },
+            counting: { actions: { set: ["number"] } },
+            ticket: { actions: { block: ["member", "number"] } },
+            alt: { actions: { add: ["user", "user"], remove: ["user"] } },
+            giveaway: { actions: { start: ["channel", "duration", "text", "text"], reroll: ["giveaway", "number"] } },
+            backup: { actions: { list: [] } },
+            sys: { actions: { restart: [], update: [], stop: [] } },
+        };
+        const CONSOLE_TITLES = {
+            command: "Befehle",
+            action: "Aktionen",
+            member: "User auf dem Server",
+            user: "Alle User",
+            account: "User mit Konto",
+            banned: "Gebannte User",
+            channel: "Kanäle",
+            role: "Rollen",
+            giveaway: "Giveaways",
+            duration: "Dauer",
+        };
+        const CONSOLE_HINTS = {
+            text: "Hier folgt ein Freitext.",
+            number: "Hier folgt eine Zahl.",
+            color: "Hier folgt eine Farbe, z. B. #ffffff.",
+            none: "Hier ist nichts weiter erforderlich.",
+        };
+        const CONSOLE_DURATIONS = ["10m", "30m", "1h", "6h", "12h", "1d", "7d", "28d"];
+        const CONSOLE_CONFIRM = true;
+        let consoleLists = { time: 0, channels: [], roles: [], giveaways: [] };
+        let consoleListsPromise = null;
+        const consoleHistory = [];
         let consoleHistoryIndex = 0;
-        let consoleBusy = false;
+        let consoleSuggest = { open: false, items: [], active: 0, start: 0, end: 0 };
+        let consoleLastSent = { text: "", time: 0 };
         function consoleNeedsConfirm(command) {
             return /^(sys\s|deldata\s|clear\s|mod\s+(ban|kick)\s|srank\s+kick\s)/i.test(command);
         }
-        function showConsoleResult(text, isError) {
-            const box = $("console-result");
-            if (!box) return;
-            box.textContent = text;
-            box.className = isError ? "error" : "";
+        function consoleTokens(value) {
+            const tokens = [];
+            const pattern = /"[^"]*(?:"|$)|\S+/g;
+            let match = pattern.exec(value);
+            while (match !== null) {
+                tokens.push({ text: match[0], start: match.index, end: match.index + match[0].length });
+                match = pattern.exec(value);
+            }
+            return tokens;
+        }
+        function consoleSlot(value, caret) {
+            const tokens = consoleTokens(value);
+            let index = tokens.length;
+            let start = caret;
+            let end = caret;
+            for (let i = 0; i < tokens.length; i++) {
+                const token = tokens[i];
+                if (caret > token.start && caret <= token.end) {
+                    index = i;
+                    start = token.start;
+                    end = token.end;
+                    break;
+                }
+                if (caret <= token.start) {
+                    index = i;
+                    break;
+                }
+            }
+            return { tokens, index, start, end };
+        }
+        function consoleSlotType(tokens, index) {
+            if (index === 0) return { type: "command" };
+            const spec = CONSOLE_SPEC[tokens[0].text.toLowerCase()];
+            if (!spec) return { type: "none" };
+            let slots;
+            let position;
+            if (spec.actions) {
+                if (index === 1) return { type: "action", options: Object.keys(spec.actions) };
+                slots = spec.actions[tokens[1].text.toLowerCase()];
+                position = index - 2;
+                if (!slots) return { type: "none" };
+            } else {
+                slots = spec.slots || [];
+                position = index - 1;
+            }
+            return { type: position < slots.length ? slots[position] : spec.rest || "none" };
+        }
+        async function ensureConsoleLists() {
+            if (Date.now() - consoleLists.time < 60000) return;
+            if (!consoleListsPromise) {
+                consoleListsPromise = adminRequest("/api/console/lists")
+                    .then(function (data) {
+                        consoleLists = {
+                            time: Date.now(),
+                            channels: data.channels || [],
+                            roles: data.roles || [],
+                            giveaways: data.giveaways || [],
+                        };
+                    })
+                    .finally(function () {
+                        consoleListsPromise = null;
+                    });
+            }
+            await consoleListsPromise;
+        }
+        function consoleCompare(a, b) {
+            return String(a.displayName || a.username).localeCompare(String(b.displayName || b.username), "de", { sensitivity: "base", numeric: true });
+        }
+        function consoleItemsFor(info, tokens) {
+            const type = info.type;
+            if (type === "command") {
+                return Object.keys(CONSOLE_SPEC).map(function (name) {
+                    return { value: name, label: name, sub: "" };
+                });
+            }
+            if (type === "action") {
+                return info.options.map(function (name) {
+                    return { value: name, label: name, sub: "" };
+                });
+            }
+            if (type === "duration") {
+                return CONSOLE_DURATIONS.map(function (name) {
+                    return { value: name, label: name, sub: "" };
+                });
+            }
+            if (type === "member" || type === "user" || type === "account" || type === "banned") {
+                return rawUsersCache
+                    .filter(function (u) {
+                        if (type === "member") return u.inGuild;
+                        if (type === "account") return u.hasAccount;
+                        if (type === "banned") return u.banned;
+                        return true;
+                    })
+                    .sort(consoleCompare)
+                    .map(function (u) {
+                        const extra = type === "account" ? " · " + u.balance + " Kekse" : u.rank ? " · " + u.rank : "";
+                        return { value: u.userId, label: u.displayName || u.username, sub: "@" + u.username + " · " + u.userId + extra };
+                    });
+            }
+            if (type === "channel") {
+                return consoleLists.channels.map(function (c) {
+                    return { value: c.id, label: "#" + c.name, sub: (c.category ? c.category + " · " : "") + c.id };
+                });
+            }
+            if (type === "role") {
+                return consoleLists.roles.map(function (r) {
+                    return { value: r.id, label: "@" + r.name, sub: r.id };
+                });
+            }
+            if (type === "giveaway") {
+                const wantEnded = tokens[1] && tokens[1].text.toLowerCase() === "reroll";
+                return consoleLists.giveaways
+                    .filter(function (g) {
+                        return wantEnded ? g.ended : true;
+                    })
+                    .map(function (g) {
+                        return { value: g.id, label: g.prize || "Giveaway", sub: (g.ended ? "beendet" : "läuft") + " · " + g.id };
+                    });
+            }
+            return [];
+        }
+        function consoleCloseSuggest() {
+            consoleSuggest.open = false;
+            const box = $("console-suggest");
+            if (box) box.hidden = true;
+        }
+        function consoleSetActive(index) {
+            const box = $("console-suggest");
+            const nodes = box.querySelectorAll(".suggest-item");
+            if (!nodes.length) return;
+            if (nodes[consoleSuggest.active]) nodes[consoleSuggest.active].classList.remove("active");
+            consoleSuggest.active = index;
+            const node = nodes[index];
+            node.classList.add("active");
+            const top = node.offsetTop;
+            const bottom = top + node.offsetHeight;
+            if (top < box.scrollTop + 28) box.scrollTop = Math.max(0, top - 28);
+            else if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight;
+        }
+        function consoleMoveSuggest(step) {
+            const count = consoleSuggest.items.length;
+            if (!count) return;
+            consoleSetActive((consoleSuggest.active + step + count) % count);
+        }
+        function consoleRenderSuggest(type, title) {
+            const box = $("console-suggest");
+            const head = '<div class="suggest-title">' + escapeHTML(title) + "</div>";
+            if (!consoleSuggest.items.length) {
+                box.innerHTML = head + '<div class="suggest-empty">' + escapeHTML(CONSOLE_HINTS[type] || CONSOLE_HINTS.none) + "</div>";
+            } else {
+                box.innerHTML =
+                    head +
+                    consoleSuggest.items
+                        .map(function (item, i) {
+                            return '<div class="suggest-item' + (i === 0 ? " active" : "") + '" data-index="' + i + '"><span class="suggest-main">' + escapeHTML(item.label) + '</span><span class="suggest-sub">' + escapeHTML(item.sub) + "</span></div>";
+                        })
+                        .join("");
+            }
             box.hidden = false;
             box.scrollTop = 0;
+        }
+        async function consoleOpenSuggestions() {
+            const input = $("console-command");
+            const slot = consoleSlot(input.value, input.selectionStart);
+            const info = consoleSlotType(slot.tokens, slot.index);
+            let items = [];
+            let title = CONSOLE_TITLES[info.type] || "Hinweis";
+            try {
+                if (["channel", "role", "giveaway"].includes(info.type)) await ensureConsoleLists();
+                items = consoleItemsFor(info, slot.tokens);
+            } catch (error) {
+                title = "Liste konnte nicht geladen werden";
+            }
+            consoleSuggest = { open: true, items, active: 0, start: slot.start, end: slot.end };
+            consoleRenderSuggest(info.type, title);
+        }
+        function consoleApplySuggestion(index) {
+            const item = consoleSuggest.items[index];
+            if (!item) return;
+            const input = $("console-command");
+            const before = input.value.slice(0, consoleSuggest.start);
+            const after = input.value.slice(consoleSuggest.end).replace(/^\s+/, "");
+            const inserted = before + item.value + " ";
+            input.value = inserted + after;
+            input.setSelectionRange(inserted.length, inserted.length);
+            consoleCloseSuggest();
+            input.focus();
         }
         async function submitConsoleCommand(event) {
             event.preventDefault();
             const input = $("console-command");
             const command = input.value.trim();
-            if (!command || consoleBusy) return;
-            if (consoleNeedsConfirm(command) && !confirm("Befehl wirklich ausführen?\n\n" + command)) return;
+            consoleCloseSuggest();
+            if (!command) return;
+            if (consoleLastSent.text === command && Date.now() - consoleLastSent.time < 500) return;
+            if (CONSOLE_CONFIRM && consoleNeedsConfirm(command) && !confirm("Befehl wirklich ausführen?\n\n" + command)) return;
+            consoleLastSent = { text: command, time: Date.now() };
             if (consoleHistory[consoleHistory.length - 1] !== command) consoleHistory.push(command);
             consoleHistoryIndex = consoleHistory.length;
-            consoleBusy = true;
-            $("console-send").disabled = true;
-            showConsoleResult("> " + command + "\nWird ausgeführt...", false);
-            try {
-                const data = await adminRequest("/api/console/command", { command });
-                input.value = "";
-                showConsoleResult("> " + command + "\n" + data.lines.join("\n"), false);
-                fetchStats();
-            } catch (error) {
-                showConsoleResult("> " + command + "\n" + error.message, true);
-            } finally {
-                consoleBusy = false;
-                const send = $("console-send");
-                if (send) send.disabled = false;
-                const field = $("console-command");
-                if (field) field.focus();
+            input.value = "";
+            if (typeof selectedLogDay !== "undefined" && selectedLogDay !== "today") {
+                selectedLogDay = "today";
+                const select = $("log-day");
+                if (select) select.value = "today";
             }
+            consoleInitialized = false;
+            try {
+                await adminRequest("/api/console/command", { command });
+            } catch (error) {
+                const con = $("console");
+                con.insertAdjacentHTML("beforeend", '<div class="log-line log-error"><span class="log-body">Fehler: ' + escapeHTML(error.message) + "</span></div>");
+                con.scrollTop = con.scrollHeight;
+                return;
+            }
+            fetchLogs();
         }
         function setupConsoleInput(level) {
             const allowed = (LEVEL_RANK[level] || 0) >= LEVEL_RANK.admin;
             let form = $("console-form");
             if (!allowed) {
-                if (form) form.remove();
+                if (form) form.hidden = true;
                 return;
             }
-            if (form) return;
+            if (form) {
+                form.hidden = false;
+                return;
+            }
+            const con = $("console");
+            const terminal = document.createElement("div");
+            terminal.id = "terminal";
+            con.parentNode.insertBefore(terminal, con);
+            terminal.appendChild(con);
             form = document.createElement("form");
             form.id = "console-form";
+            form.setAttribute("autocomplete", "off");
             form.innerHTML =
+                '<div id="console-suggest" hidden></div>' +
                 '<div class="console-input">' +
                 '<span class="console-prompt">&gt;</span>' +
-                '<input id="console-command" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="4000" placeholder="Befehl eingeben, z. B. help" />' +
-                '<button type="submit" id="console-send">Senden</button>' +
-                "</div>" +
-                '<pre id="console-result" hidden></pre>';
-            $("console").insertAdjacentElement("afterend", form);
+                '<input id="console-command" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" maxlength="4000" placeholder="Befehl eingeben (Tab = Vorschläge, help = Hilfe)" />' +
+                '<button type="button" id="console-tab" tabindex="-1">⇥</button>' +
+                "</div>";
+            terminal.appendChild(form);
+            const input = $("console-command");
             form.addEventListener("submit", submitConsoleCommand);
-            $("console-command").addEventListener("keydown", function (event) {
-                const field = event.currentTarget;
-                if (event.key === "ArrowUp" && consoleHistory.length) {
-                    consoleHistoryIndex = Math.max(0, consoleHistoryIndex - 1);
-                    field.value = consoleHistory[consoleHistoryIndex];
+            $("console-suggest").addEventListener("mousedown", function (event) {
+                const node = event.target.closest(".suggest-item");
+                if (!node) return;
+                event.preventDefault();
+                consoleApplySuggestion(Number(node.dataset.index));
+            });
+            $("console-tab").addEventListener("mousedown", function (event) {
+                event.preventDefault();
+            });
+            $("console-tab").addEventListener("click", function () {
+                if (consoleSuggest.open && consoleSuggest.items.length) consoleMoveSuggest(1);
+                else consoleOpenSuggestions();
+                input.focus();
+            });
+            input.addEventListener("input", consoleCloseSuggest);
+            input.addEventListener("blur", consoleCloseSuggest);
+            input.addEventListener("keydown", function (event) {
+                if (event.key === "Tab") {
                     event.preventDefault();
-                } else if (event.key === "ArrowDown") {
-                    consoleHistoryIndex = Math.min(consoleHistory.length, consoleHistoryIndex + 1);
-                    field.value = consoleHistory[consoleHistoryIndex] || "";
-                    event.preventDefault();
+                    if (consoleSuggest.open && consoleSuggest.items.length) consoleMoveSuggest(event.shiftKey ? -1 : 1);
+                    else consoleOpenSuggestions();
+                    return;
                 }
+                if (consoleSuggest.open && consoleSuggest.items.length) {
+                    if (event.key === "ArrowDown") {
+                        event.preventDefault();
+                        consoleMoveSuggest(1);
+                        return;
+                    }
+                    if (event.key === "ArrowUp") {
+                        event.preventDefault();
+                        consoleMoveSuggest(-1);
+                        return;
+                    }
+                    if (event.key === "Enter") {
+                        event.preventDefault();
+                        consoleApplySuggestion(consoleSuggest.active);
+                        return;
+                    }
+                }
+                if (event.key === "Escape" && consoleSuggest.open) {
+                    event.preventDefault();
+                    consoleCloseSuggest();
+                    return;
+                }
+                if (event.key === "ArrowUp" && consoleHistory.length) {
+                    event.preventDefault();
+                    consoleHistoryIndex = Math.max(0, consoleHistoryIndex - 1);
+                    input.value = consoleHistory[consoleHistoryIndex];
+                } else if (event.key === "ArrowDown" && consoleHistory.length) {
+                    event.preventDefault();
+                    consoleHistoryIndex = Math.min(consoleHistory.length, consoleHistoryIndex + 1);
+                    input.value = consoleHistory[consoleHistoryIndex] || "";
+                }
+            });
+            terminal.addEventListener("click", function () {
+                if (window.matchMedia("(pointer: coarse)").matches) return;
+                if (window.getSelection().toString()) return;
+                input.focus();
             });
         }
         async function showDashboard(level) {
