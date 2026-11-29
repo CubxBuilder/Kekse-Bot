@@ -1,4 +1,4 @@
-#<img src="https://kekse-bot.de/icon.png" width="50px"> Kekse-Bot
+# <img src="https://kekse-bot.de/icon.png" width="50px"> Kekse-Bot
 Der Kekse-Bot ist ein Discord-Bot, der speziell für den Discord-Server [Cookieverse](https://discord.gg/pU9zyJRFGn) entwickelt wurde. Er dient zur Vereinfachung der Moderation und bietet einige Funktionen für die Mitglieder des Servers.
 
 ## Funktionen
