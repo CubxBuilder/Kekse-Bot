@@ -10147,7 +10147,7 @@ const CONSOLE_HELP_LINES = [
   "`sys restart` | restart bot",
   "`sys update` | update bot",
   "`sys stop` | stop bot",
-  "`help` | shows help,
+  "`help` | shows help"
 ];
 function lookupKey(map, key) {
   return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
