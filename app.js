@@ -9255,7 +9255,17 @@ app.get("/api/logs", requireDashboardAuth, async function (req, res) {
     const requested = String(req.query.day || "");
     const day = LOG_DAY_PATTERN.test(requested) ? requested : today;
     const entries = await readLogFile(day);
-    const logs = entries.slice(day === today ? -500 : -2000);
+    const isAdminUser =
+      req.dashboardUser.level === "admin" || req.dashboardUser.level === "super";
+    const merged =
+      day === today && isAdminUser
+        ? entries
+            .concat(getSessionLines(req.dashboardUser))
+            .sort(function (a, b) {
+              return a.t - b.t;
+            })
+        : entries;
+    const logs = merged.slice(day === today ? -500 : -2000);
     const guild =
       client.guilds.cache.get(GUILD_ID) || client.guilds.cache.first();
     res.json({
@@ -10065,7 +10075,12 @@ async function usersActionHandler(req, res) {
           break;
         }
       }
-      await dashLog(level, action, userId, info);
+      await logDashboardAction(req.dashboardUser, action, userId, {
+        info,
+        note,
+        amount: val,
+        duration,
+      });
       statsCache.time = 0;
       res.json({ success: true, message: info });
     } catch (error) {
@@ -10080,37 +10095,58 @@ app.post(
 );
 const PM2_APP_NAME = "Kekse-Bot";
 const execFileAsync = util.promisify(execFile);
+const consoleSessions = new Map();
 const CONSOLE_HELP_LINES = [
-  "<user> = ID, @Name, Username oder Anzeigename (bei Leerzeichen in Anführungszeichen)",
-  "<kanal> = ID oder #name",
-  "",
-  "mod ban|kick <user> [grund]",
-  "mod unban <user> [grund]",
-  "mod timeout <user> <dauer> [grund]   (z. B. 10m, 2h, 1d)",
-  "mod untimeout <user> [grund]",
-  "mod warn <user> [grund]",
-  "mod unwarn <user> [nummer]",
-  "mod warns <user>",
-  "bank add|remove <user> <anzahl>",
-  "bank see|block|unblock <user>",
-  "bank get",
-  "rank promote|demote <user>",
-  "xp add|remove <user> <anzahl>",
-  "srank promote|demote|kick <user>",
-  "clear <kanal> [anzahl] [user ...] [zeit]   (z. B. clear #chat 50 2h)",
-  "deldata <user>",
-  "msg send <kanal> <text>",
-  'msg embed <kanal> "titel" "text" [#farbe]',
-  "msg dm <user> <text>",
-  "msg reply <kanal> <nachrichten-id> <text>",
-  'msg changelog "punkt" "punkt" ...',
-  "panel ticket|rules|verify [kanal]",
-  "panel daily [kanal] [id] [beschreibung]",
-  "counting set <zahl>",
-  "ticket block <user> [tage]",
-  "alt add <user> <user>",
-  "alt remove <user>",
-  "sys restart|update|stop",
+  "## Befehle",
+  "Aufbau: `[was] [aktion] [wer/wo] [weiteres]`. Mit **Tab** bekommst du an User-, Kanal-, Rollen- und Giveaway-Stellen eine Auswahlliste (ohne Buchstaben-Filter). Pfeil hoch/runter blättert durch deine letzten Befehle.",
+  "`<user>` = ID, @Name, Username oder Anzeigename (bei Leerzeichen in Anführungszeichen) | `<kanal>` = ID oder #name | `<dauer>` = z. B. 10m, 2h, 1d | `[...]` = optional",
+  "### Moderation",
+  "`mod ban <user> [grund]` - User bannen (auch per ID, wenn nicht auf dem Server)",
+  "`mod unban <user> [grund]` - Ban aufheben (auch per Name aus der Bannliste)",
+  "`mod kick <user> [grund]` - User kicken",
+  "`mod timeout <user> <dauer> [grund]` - Timeout setzen (max. 28d)",
+  "`mod untimeout <user> [grund]` - Timeout aufheben",
+  "`mod warn <user> [grund]` - Verwarnung erteilen",
+  "`mod unwarn <user> [nummer]` - Verwarnung entfernen (ohne Nummer die letzte)",
+  "`mod warns <user>` - Verwarnungen anzeigen",
+  "### Bank",
+  "`bank add <user> <anzahl>` - Kekse gutschreiben",
+  "`bank remove <user> <anzahl>` - Kekse abziehen",
+  "`bank see <user>` - Kontodetails anzeigen",
+  "`bank block <user>` und `bank unblock <user>` - Konto sperren / entsperren",
+  "`bank get` - Kekse im Umlauf anzeigen",
+  "`bank wage` - monatlichen Team-Lohn jetzt auszahlen (nur Admin*)",
+  "### Ränge und XP",
+  "`rank promote <user>` und `rank demote <user>` - Rang im Rangsystem ändern (XP wird auf 0 gesetzt)",
+  "`xp add <user> <anzahl>` und `xp remove <user> <anzahl>` - XP vergeben oder abziehen",
+  "`srank promote <user>` und `srank demote <user>` - Server-Rang (Clan) hoch oder runter (`add` und `remove` gehen auch)",
+  "`srank kick <user>` - aus Clan und Team entfernen",
+  "### Daten und Systeme",
+  "`deldata <user>` - alle gespeicherten Daten des Users löschen",
+  "`counting set <zahl>` - nächste Zahl im Counting setzen",
+  "`ticket block <user> [tage]` - User für Tickets sperren (Standard 7 Tage)",
+  "`alt add <user> <user>` - Zweitaccounts verknüpfen",
+  "`alt remove <user>` - Zweitaccount-Verknüpfung auflösen",
+  "### Nachrichten",
+  "`clear <kanal> [anzahl] [user ...] [zeit]` - Nachrichten löschen (max. 500, z. B. `clear #chat 50 2h`)",
+  "`msg send <kanal> <text>` - Nachricht senden",
+  '`msg embed <kanal> "titel" "text" [#farbe]` - Embed senden',
+  "`msg dm <user> <text>` - Direktnachricht senden",
+  "`msg reply <kanal> <nachrichten-id> <text>` - auf eine Nachricht antworten",
+  '`msg changelog "punkt" "punkt" ...` - Changelog posten (ein Punkt pro Anführungszeichen-Paar)',
+  "### Panels",
+  "`panel ticket|rules|verify|dashboard [kanal]` - Panel posten (ohne Kanal der eingestellte Kanal, bei `dashboard` ist der Kanal Pflicht)",
+  "`panel daily [kanal] [id] [beschreibung]` - Daily-Panel posten",
+  "### Giveaways",
+  '`giveaway start <kanal> <dauer> "preis" ["text"] [winners=n] [roles=rolle,rolle]` - Giveaway starten',
+  "`giveaway reroll <id> <anzahl>` - neue Gewinner ziehen",
+  "### System",
+  "`backup list` - vorhandene Backups anzeigen",
+  "`sys restart` - Bot neu starten",
+  "`sys update` - `git pull` und bei Änderungen neu starten",
+  "`sys stop` - Bot stoppen (danach ist auch das Dashboard weg)",
+  "`help` - diese Hilfe",
+  "Nur in Discord: `!shop_setup`, `!refund`, `!refunds`, `!backups load`, `!remind`",
 ];
 function lookupKey(map, key) {
   return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
@@ -10187,11 +10223,28 @@ function resolveConsoleChannel(guild, token) {
   }
   throw new Error(`Kanal "${raw}" wurde nicht gefunden. Nutze die ID.`);
 }
+function resolveConsoleRole(guild, token) {
+  const raw = String(token || "").trim();
+  const cleaned = raw.replace(/[<@&>]/g, "");
+  if (/^\d{17,20}$/.test(cleaned)) {
+    if (!guild.roles.cache.has(cleaned)) {
+      throw new Error(`Rolle ${cleaned} wurde nicht gefunden.`);
+    }
+    return cleaned;
+  }
+  const needle = raw.replace(/^@/, "").toLowerCase();
+  const matches = guild.roles.cache.filter(function (role) {
+    return role.name.toLowerCase() === needle;
+  });
+  if (matches.size === 1) return matches.first().id;
+  if (matches.size > 1) {
+    throw new Error(`Der Rollenname "${raw}" ist nicht eindeutig. Nutze die ID.`);
+  }
+  throw new Error(`Rolle "${raw}" wurde nicht gefunden. Nutze die ID.`);
+}
 function assertCanSend(guild, channel) {
   if (!channel || typeof channel.send !== "function") {
-    throw new Error(
-      "In diesem Kanal können keine Nachrichten gesendet werden.",
-    );
+    throw new Error("In diesem Kanal können keine Nachrichten gesendet werden.");
   }
   const permissions = channel.permissionsFor(guild.members.me);
   if (
@@ -10202,8 +10255,203 @@ function assertCanSend(guild, channel) {
     throw new Error(`Der Bot darf in #${channel.name} nicht schreiben.`);
   }
 }
-function doneLine(message) {
-  return [message ? `OK: ${message}` : "OK"];
+function mentionifyCommand(guild, line) {
+  return line.replace(/(^|\s)(\d{17,20})(?=\s|$)/g, function (match, space, id) {
+    if (guild.channels.cache.has(id)) return `${space}<#${id}>`;
+    if (guild.members.cache.has(id) || client.users.cache.has(id)) {
+      return `${space}<@${id}>`;
+    }
+    return match;
+  });
+}
+function pushSessionLines(actor, lines) {
+  const key = dashboardKey(actor.username);
+  const list = consoleSessions.get(key) || [];
+  const now = Date.now();
+  for (const text of lines) list.push({ t: now, m: text, type: "info" });
+  const cutoff = now - 6 * 3600000;
+  consoleSessions.set(
+    key,
+    list
+      .filter(function (entry) {
+        return entry.t >= cutoff;
+      })
+      .slice(-300),
+  );
+}
+function getSessionLines(actor) {
+  return consoleSessions.get(dashboardKey(actor.username)) || [];
+}
+async function getActorIdentity(actor) {
+  const account = await getDashboardUser(actor.username);
+  const discordId = account && account.discordId ? account.discordId : null;
+  const user = discordId
+    ? await client.users.fetch(discordId).catch(function () {
+        return null;
+      })
+    : null;
+  return { id: discordId || client.user.id, user: user || client.user };
+}
+async function sendActionLog(user, footer, action, details) {
+  const channel = client.channels.cache.get(config.channels.logs);
+  if (!channel) return;
+  const embed = new EmbedBuilder()
+    .setColor("#ffffff")
+    .setAuthor({
+      name: user.username,
+      iconURL: user.displayAvatarURL({ size: 512 }),
+    })
+    .setDescription(`**Aktion:** \`${action}\`\n${details}`)
+    .setTimestamp();
+  if (footer) embed.setFooter({ text: `Kekse Bot | ${footer}` });
+  await channel.send({ embeds: [embed] }).catch(function () {});
+}
+async function sendModActionLog(user, label, target, reason, extra) {
+  const channel = client.channels.cache.get(config.channels.logs);
+  if (!channel) return;
+  const embed = new EmbedBuilder()
+    .setColor("#ffffff")
+    .setAuthor({
+      name: user.username,
+      iconURL: user.displayAvatarURL({ size: 512 }),
+    })
+    .setTitle(`Mod-Aktion: ${label}`)
+    .setDescription(
+      `**Target:** ${target.tag || target.id} (\`${target.id}\`)\n**Grund:** ${reason}${extra ? `\n**Info:** ${extra}` : ""}`,
+    )
+    .setFooter({ text: "Kekse Bot | Moderation System" })
+    .setTimestamp();
+  await channel.send({ embeds: [embed] }).catch(function () {});
+}
+async function logDashboardAction(actor, action, userId, data) {
+  try {
+    const identity = await getActorIdentity(actor);
+    const by = `<@${identity.id}>`;
+    const target = `<@${userId}>`;
+    const note = data.note || "Kein Grund";
+    const amount = formatNumber(data.amount || 0);
+    const info = data.info || "";
+    const targetUser = await client.users.fetch(userId).catch(function () {
+      return { id: userId, tag: userId };
+    });
+    if (action === "ban") {
+      console.log(`${by} hat ${target} wegen ${note} vom Server gebannt`);
+      return sendModActionLog(identity.user, "Ban", targetUser, note);
+    }
+    if (action === "unban") {
+      console.log(`${by} hat ${target} wegen ${note} vom Server entbannt`);
+      return sendModActionLog(identity.user, "Unban", targetUser, note);
+    }
+    if (action === "kick") {
+      console.log(`${by} hat ${target} wegen ${note} vom Server gekickt`);
+      return sendModActionLog(identity.user, "Kick", targetUser, note);
+    }
+    if (action === "timeout") {
+      console.log(
+        `${by} hat ${target} wegen ${note} für ${data.duration} in den timeout versetzt`,
+      );
+      return sendModActionLog(
+        identity.user,
+        "Timeout",
+        targetUser,
+        note,
+        `Dauer: ${data.duration}`,
+      );
+    }
+    if (action === "untimeout") {
+      console.log(`${by} hat ${target} wegen ${note} aus dem timeout geholt`);
+      return sendModActionLog(identity.user, "Untimeout", targetUser, note);
+    }
+    if (action === "warn") {
+      const total = (info.match(/Gesamt: (\d+)/) || [])[1] || "?";
+      console.log(`${by} hat ${target} wegen ${note} gewarnt`);
+      return sendModActionLog(
+        identity.user,
+        "Warnung",
+        targetUser,
+        note,
+        `Warn-Stand: ${total}`,
+      );
+    }
+    if (action === "unwarn") {
+      const reason = info.replace(/^Entfernt: /, "");
+      console.log(`${by} hat ${target} für ${reason} entwarnt`);
+      return sendModActionLog(
+        identity.user,
+        "Warn entfernt",
+        targetUser,
+        `Grund war: ${reason}`,
+      );
+    }
+    if (action === "add-kekse" || action === "remove-kekse") {
+      const plus = action === "add-kekse";
+      console.log(
+        plus
+          ? `${target} erhält ${amount} Kekse.`
+          : `${target} verliert ${amount} Kekse`,
+      );
+      return sendActionLog(
+        identity.user,
+        "Bank System",
+        "Konto-Aktualisierung",
+        `**Konto von:** ${target}\n**Aktion:** ${plus ? "+" : "-"}${amount} Kekse`,
+      );
+    }
+    if (action === "toggle-block") {
+      const blocked = info === "Konto gesperrt";
+      console.log(
+        `${by} hat das Konto von ${target} ${blocked ? "gesperrt" : "entsperrt"}.`,
+      );
+      return sendActionLog(
+        identity.user,
+        "Bank System",
+        blocked ? "Konto gesperrt" : "Konto entsperrt",
+        `**Konto von:** ${target}`,
+      );
+    }
+    if (action === "add-xp" || action === "remove-xp") {
+      const plus = action === "add-xp";
+      console.log(
+        plus ? `${target} erhält ${amount} XP.` : `${target} verliert ${amount} XP.`,
+      );
+      return sendActionLog(
+        identity.user,
+        "Rang System",
+        plus ? "XP vergeben" : "XP entfernt",
+        `**Ziel:** ${target}\n**Menge:** ${amount} XP`,
+      );
+    }
+    if (action === "promote-rang" || action === "demote-rang") {
+      console.log(`${by} hat den Rang von ${target} geändert (${info}).`);
+      return sendActionLog(
+        identity.user,
+        "Rang System",
+        "Rang geändert",
+        `**Ziel:** ${target}\n**Info:** ${info}`,
+      );
+    }
+    if (
+      action === "promote-user" ||
+      action === "demote-user" ||
+      action === "clan-kick"
+    ) {
+      const verb = action === "clan-kick" ? "kick" : action.split("-")[0];
+      console.log(`${by} hat "!member ${verb}" für ${target} genutzt (${info})`);
+      return;
+    }
+    if (action === "purge-data") {
+      console.log(`${by} hat alle Daten von ${target} gelöscht (${info}).`);
+      return sendActionLog(
+        identity.user,
+        "Moderation System",
+        "Daten gelöscht",
+        `**Ziel:** ${target}\n**Info:** ${info}`,
+      );
+    }
+    console.log(`${by} hat die Aktion "${action}" für ${target} ausgeführt.`);
+  } catch (error) {
+    console.error("Dashboard-Aktion konnte nicht protokolliert werden:", error);
+  }
 }
 function runUserAction(actor, body) {
   return new Promise(function (resolve, reject) {
@@ -10215,7 +10463,9 @@ function runUserAction(actor, body) {
       },
       json: function (payload) {
         if (this.statusCode >= 400 || !payload || payload.success !== true) {
-          reject(new Error((payload && payload.error) || "Aktion fehlgeschlagen."));
+          reject(
+            new Error((payload && payload.error) || "Aktion fehlgeschlagen."),
+          );
         } else {
           resolve(payload.message || "");
         }
@@ -10224,21 +10474,6 @@ function runUserAction(actor, body) {
     };
     usersActionHandler({ dashboardUser: actor, body }, res).catch(reject);
   });
-}
-async function consoleAudit(actor, summary) {
-  console.log(
-    `[Dashboard] (${actor.level}) ${actor.username} | Konsole: ${summary}`,
-  );
-  const channel = client.channels.cache.get(config.channels.logs);
-  if (!channel) return;
-  const embed = new EmbedBuilder()
-    .setColor("#ffffff")
-    .setDescription(
-      `**Aktion:** \`Dashboard: Konsole\`\n**Benutzer:** ${actor.username} (${DASHBOARD_LEVEL_NAMES[actor.level] || actor.level})\n**Befehl:** ${clipText(summary, 900)}`,
-    )
-    .setFooter({ text: "Kekse Bot | Dashboard" })
-    .setTimestamp();
-  await channel.send({ embeds: [embed] }).catch(function () {});
 }
 function scheduleProcessCommand(args) {
   setTimeout(function () {
@@ -10261,7 +10496,8 @@ async function consoleMapped(c, map, usage, needsAmount) {
     }
     body.amount = parseInt(raw, 10);
   }
-  return doneLine(await runUserAction(c.actor, body));
+  await runUserAction(c.actor, body);
+  return ["OK"];
 }
 async function consoleMod(c) {
   const target = c.tokens[2];
@@ -10274,9 +10510,10 @@ async function consoleMod(c) {
     const userId = resolveConsoleUser(c.guild, target.text);
     const data = await getMData("moderation");
     const list = (data.warns && data.warns[userId]) || [];
+    console.log(`${c.by} hat sich die Warnungen von <@${userId}> angeschaut`);
     if (!list.length) return ["Keine Warnungen."];
     return list.map(function (warn, i) {
-      return `${i + 1}. ${warn.reason} (von ${warn.by}, ${new Date(warn.date).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })})`;
+      return `${i + 1}. ${warn.reason} (von <@${warn.by}>, ${new Date(warn.date).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })})`;
     });
   }
   if (c.action === "unban") {
@@ -10285,45 +10522,41 @@ async function consoleMod(c) {
       target.text,
       await getBans(c.guild),
     );
-    return doneLine(
-      await runUserAction(c.actor, {
-        userId,
-        action: "unban",
-        reason: consoleRest(c.line, c.tokens, 3),
-      }),
-    );
+    await runUserAction(c.actor, {
+      userId,
+      action: "unban",
+      reason: consoleRest(c.line, c.tokens, 3),
+    });
+    return ["OK"];
   }
   const userId = resolveConsoleUser(c.guild, target.text);
   if (["ban", "kick", "untimeout", "warn"].includes(c.action)) {
-    return doneLine(
-      await runUserAction(c.actor, {
-        userId,
-        action: c.action,
-        reason: consoleRest(c.line, c.tokens, 3),
-      }),
-    );
+    await runUserAction(c.actor, {
+      userId,
+      action: c.action,
+      reason: consoleRest(c.line, c.tokens, 3),
+    });
+    return ["OK"];
   }
   if (c.action === "timeout") {
     if (!c.tokens[3]) {
       throw new Error("Nutzung: mod timeout <user> <dauer> [grund]");
     }
-    return doneLine(
-      await runUserAction(c.actor, {
-        userId,
-        action: "timeout",
-        duration: c.tokens[3].text,
-        reason: consoleRest(c.line, c.tokens, 4),
-      }),
-    );
+    await runUserAction(c.actor, {
+      userId,
+      action: "timeout",
+      duration: c.tokens[3].text,
+      reason: consoleRest(c.line, c.tokens, 4),
+    });
+    return ["OK"];
   }
   if (c.action === "unwarn") {
-    return doneLine(
-      await runUserAction(c.actor, {
-        userId,
-        action: "unwarn",
-        index: c.tokens[3] ? c.tokens[3].text : undefined,
-      }),
-    );
+    await runUserAction(c.actor, {
+      userId,
+      action: "unwarn",
+      index: c.tokens[3] ? c.tokens[3].text : undefined,
+    });
+    return ["OK"];
   }
   throw new Error(
     "Unbekannte Aktion. Möglich: ban, unban, kick, timeout, untimeout, warn, unwarn, warns",
@@ -10334,13 +10567,24 @@ async function consoleBank(c) {
     const total = await initEconomyGetKekse(client);
     return [`Im Umlauf: ${formatNumber(total)} Kekse`];
   }
+  if (c.action === "wage") {
+    if (c.actor.level !== "super") {
+      throw new Error("Dieser Befehl ist nur für Admin* verfügbar.");
+    }
+    await wage(true);
+    console.log(
+      `Team-Mitgliedern wurde der monatliche Lohn manuell gutgeschrieben.`,
+    );
+    return ["Der monatliche Lohn wurde an das Team ausgezahlt."];
+  }
   if (["see", "block", "unblock"].includes(c.action)) {
     if (!c.tokens[2]) throw new Error(`Nutzung: bank ${c.action} <user>`);
     const userId = resolveConsoleUser(c.guild, c.tokens[2].text);
     const data = await getEcoData(userId);
     if (c.action === "see") {
+      console.log(`${c.by} hat die Kontodetails von <@${userId}> eingesehen`);
       return [
-        `User-ID: ${userId}`,
+        `Konto von <@${userId}> (${userId})`,
         `Discord-Name: ${data.username || "kein Konto"}`,
         `Minecraft: ${data.mcUsername || "nicht registriert"}`,
         `Kontostand: ${formatNumber(data.balance || 0)} Kekse`,
@@ -10352,9 +10596,8 @@ async function consoleBank(c) {
     if ((c.action === "block") === blocked) {
       return [`Das Konto ist bereits ${blocked ? "gesperrt" : "entsperrt"}.`];
     }
-    return doneLine(
-      await runUserAction(c.actor, { userId, action: "toggle-block" }),
-    );
+    await runUserAction(c.actor, { userId, action: "toggle-block" });
+    return ["OK"];
   }
   return consoleMapped(
     c,
@@ -10366,9 +10609,10 @@ async function consoleBank(c) {
 async function consoleDeldata(c) {
   if (!c.tokens[1]) throw new Error("Nutzung: deldata <user>");
   const userId = resolveConsoleUser(c.guild, c.tokens[1].text);
-  return doneLine(await runUserAction(c.actor, { userId, action: "purge-data" }));
+  await runUserAction(c.actor, { userId, action: "purge-data" });
+  return ["OK"];
 }
-async function deleteOldMessages(messages, actor, summary) {
+async function deleteOldMessages(messages, channelId) {
   let removed = 0;
   for (const message of messages) {
     const ok = await message
@@ -10384,9 +10628,8 @@ async function deleteOldMessages(messages, actor, summary) {
       setTimeout(resolve, 1200);
     });
   }
-  await consoleAudit(
-    actor,
-    `${summary}: ${removed} ältere Nachrichten gelöscht`,
+  console.log(
+    `Clear: ${removed} ältere Nachrichten einzeln gelöscht, Kanal: <#${channelId}>`,
   );
 }
 async function consoleClear(c) {
@@ -10397,6 +10640,7 @@ async function consoleClear(c) {
   if (!channel.messages) {
     throw new Error("In diesem Kanal können keine Nachrichten gelöscht werden.");
   }
+  const started = Date.now();
   let amount = 100;
   let maxAge = 0;
   let timeframe = null;
@@ -10448,21 +10692,36 @@ async function consoleClear(c) {
       });
     deleted += result ? result.size : 0;
   }
-  const summary = `clear <#${channel.id}> (${collected.length} gefunden${timeframe ? `, ${timeframe}` : ""}${userIds.length ? `, ${userIds.length} User` : ""})`;
+  const seconds = ((Date.now() - started) / 1000).toFixed(2);
+  console.log(
+    `Clear: ${deleted} Nachrichten, Dauer: ${seconds}s, Kanal: <#${channel.id}>`,
+  );
+  const userList = userIds.length
+    ? userIds
+        .map(function (id) {
+          return `<@${id}>`;
+        })
+        .join(", ")
+    : "Alle User";
+  await sendActionLog(
+    c.logUser,
+    "Moderation System",
+    "Nachrichten gelöscht (Clear)",
+    `**Kanal:** <#${channel.id}>\n**Anzahl:** ${deleted}\n**Filter (User):** ${userList}\n**Zeitrahmen:** ${timeframe || "Keiner"}\n**Dauer:** ${seconds}s`,
+  );
   const lines = [`${deleted} Nachrichten gelöscht.`];
   if (old.length) {
     lines.push(
       `${old.length} Nachrichten älter als 14 Tage werden im Hintergrund einzeln gelöscht.`,
     );
-    deleteOldMessages(old, c.actor, summary).catch(function (error) {
+    deleteOldMessages(old, channel.id).catch(function (error) {
       console.error("Hintergrund-Löschung fehlgeschlagen:", error);
     });
   }
-  await consoleAudit(c.actor, `${summary}, ${deleted} gelöscht`);
   return lines;
 }
 async function consoleMsg(c) {
-  const { tokens, line, action, guild, actor } = c;
+  const { tokens, line, action, guild } = c;
   if (action === "changelog") {
     const items = tokens
       .slice(2)
@@ -10489,7 +10748,13 @@ async function consoleMsg(c) {
     await channel.send(
       `<@&${config.roles.changelog}>\n**:wrench: Änderungen (${date})**\n${list}`,
     );
-    await consoleAudit(actor, `msg changelog: ${clipText(list, 600)}`);
+    await sendActionLog(
+      c.logUser,
+      "Message System",
+      "changelog",
+      `**Ziel:** ${channel}\n**Inhalt:**\n\`\`\`${list}\`\`\``,
+    );
+    console.log(`${c.by} hat die "changelog"-Funktion genutzt`);
     return [`Changelog mit ${items.length} Punkten gepostet.`];
   }
   if (action === "dm") {
@@ -10504,7 +10769,13 @@ async function consoleMsg(c) {
     await user.send(text).catch(function () {
       throw new Error("Die DM konnte nicht zugestellt werden.");
     });
-    await consoleAudit(actor, `msg dm <@${userId}>: ${clipText(text, 400)}`);
+    await sendActionLog(
+      c.logUser,
+      "Message System",
+      "dm",
+      `**Ziel:** ${user.tag} (${userId})\n**Inhalt:**\n\`\`\`${text}\`\`\``,
+    );
+    console.log(`${c.by} hat die "dm"-Funktion genutzt`);
     return [`DM an ${user.username} gesendet.`];
   }
   if (!["send", "embed", "reply"].includes(action) || !tokens[2]) {
@@ -10516,14 +10787,18 @@ async function consoleMsg(c) {
     const text = consoleRest(line, tokens, 3);
     if (!text) throw new Error("Nutzung: msg send <kanal> <text>");
     await channel.send(text);
-    await consoleAudit(actor, `msg send <#${channel.id}>: ${clipText(text, 400)}`);
+    await sendActionLog(
+      c.logUser,
+      "Message System",
+      "send",
+      `**Ziel:** ${channel}\n**Inhalt:**\n\`\`\`${text}\`\`\``,
+    );
+    console.log(`${c.by} hat die "send"-Funktion genutzt`);
     return [`Nachricht in #${channel.name} gesendet.`];
   }
   if (action === "embed") {
     if (!tokens[3] || !tokens[4]) {
-      throw new Error(
-        'Nutzung: msg embed <kanal> "titel" "text" [#farbe]',
-      );
+      throw new Error('Nutzung: msg embed <kanal> "titel" "text" [#farbe]');
     }
     const color =
       tokens[5] && /^#[0-9a-f]{6}$/i.test(tokens[5].text)
@@ -10534,10 +10809,13 @@ async function consoleMsg(c) {
       .setDescription(clipText(tokens[4].text, 4000))
       .setColor(color);
     await channel.send({ embeds: [embed] });
-    await consoleAudit(
-      actor,
-      `msg embed <#${channel.id}>: ${clipText(tokens[3].text, 100)}`,
+    await sendActionLog(
+      c.logUser,
+      "Message System",
+      "embed",
+      `**Ziel:** ${channel}\n**Inhalt:**\n\`\`\`Titel: ${tokens[3].text}\nText: ${tokens[4].text}\`\`\``,
     );
+    console.log(`${c.by} hat die "embed"-Funktion genutzt`);
     return [`Embed in #${channel.name} gesendet.`];
   }
   if (!tokens[3] || !/^\d{17,20}$/.test(tokens[3].text)) {
@@ -10545,16 +10823,21 @@ async function consoleMsg(c) {
   }
   const text = consoleRest(line, tokens, 4);
   if (!text) throw new Error("Text fehlt.");
-  const target = await channel.messages.fetch(tokens[3].text).catch(function () {
-    return null;
-  });
+  const target = await channel.messages
+    .fetch(tokens[3].text)
+    .catch(function () {
+      return null;
+    });
   if (!target) throw new Error("Nachricht nicht gefunden.");
   if (target.system) await channel.send(text);
   else await target.reply(text);
-  await consoleAudit(
-    actor,
-    `msg reply <#${channel.id}> ${tokens[3].text}: ${clipText(text, 400)}`,
+  await sendActionLog(
+    c.logUser,
+    "Message System",
+    "reply",
+    `**Ziel:** Nachricht ID ${tokens[3].text} in ${channel}\n**Inhalt:**\n\`\`\`${text}\`\`\``,
   );
+  console.log(`${c.by} hat die "reply"-Funktion genutzt`);
   return [`Antwort in #${channel.name} gesendet.`];
 }
 async function postTicketPanel(channel) {
@@ -10612,19 +10895,46 @@ async function postDailyPanel(channel, setupId, description) {
   );
   await channel.send({ embeds: [embed], components: [row] });
 }
+async function postDashboardInfoPanel(channel) {
+  const infoEmbed = new EmbedBuilder()
+    .setColor("#ffffff")
+    .setTitle(`Dashboard Login`)
+    .setDescription(`So meldest du dich im Dashboard an:`)
+    .addFields(
+      {
+        name: `Schritt 1`,
+        value: `Lass dir deine Zugangsdaten von einem Administrator geben.`,
+      },
+      { name: `Schritt 2`, value: `Öffne das [Dashboard](https://kekse-bot.de)` },
+      { name: `Schritt 3`, value: `Melde dich mit deinen Zugangsdaten an.` },
+      { name: `Schritt 4`, value: `Setze dein eigenes Passwort.` },
+      {
+        name: `Schritt 5`,
+        value:
+          "Nutze `/dashboard-verify` und gebe den erhaltenen Verifizierungs-Code ein.",
+      },
+    )
+    .setFooter({ text: `Kekse Bot Dashboard` });
+  await channel.send({ embeds: [infoEmbed] });
+}
 async function consolePanel(c) {
   const defaults = {
     ticket: config.channels.ticket,
     daily: config.channels.daily,
     rules: config.channels.rules,
     verify: config.channels.verify,
+    dashboard: null,
   };
   const type = c.action;
   if (!Object.prototype.hasOwnProperty.call(defaults, type)) {
-    throw new Error("Nutzung: panel <ticket|daily|rules|verify> [kanal] [id]");
+    throw new Error(
+      "Nutzung: panel <ticket|daily|rules|verify|dashboard> [kanal] [id]",
+    );
   }
   let index = 2;
-  let channel = c.guild.channels.cache.get(defaults[type]);
+  let channel = defaults[type]
+    ? c.guild.channels.cache.get(defaults[type])
+    : null;
   const first = c.tokens[index];
   if (first && /^(<#\d{17,20}>|\d{17,20}|#.+)$/.test(first.text)) {
     channel = resolveConsoleChannel(c.guild, first.text);
@@ -10634,9 +10944,25 @@ async function consolePanel(c) {
     throw new Error("Zielkanal nicht gefunden. Gib einen Kanal an.");
   }
   assertCanSend(c.guild, channel);
-  if (type === "ticket") await postTicketPanel(channel);
+  if (type === "ticket") {
+    await postTicketPanel(channel);
+    console.log(`${c.by} hat ein neues Ticket-Panel erstellt`);
+  }
   if (type === "rules") await postRules(channel);
-  if (type === "verify") await postVerifyPanel(channel);
+  if (type === "verify") {
+    await postVerifyPanel(channel);
+    console.log(`Send: [Verify]`);
+    await sendActionLog(
+      c.logUser,
+      "Verification System",
+      "Verification Setup",
+      `Das Verifizierungs-Panel wurde in <#${channel.id}> neu aufgesetzt.`,
+    );
+  }
+  if (type === "dashboard") {
+    await postDashboardInfoPanel(channel);
+    console.log(`Send: [Dashboard Info]`);
+  }
   if (type === "daily") {
     const idToken = c.tokens[index];
     const setupId = idToken
@@ -10647,14 +10973,17 @@ async function consolePanel(c) {
         "Die ID darf nur Buchstaben, Zahlen, _ und - enthalten (max. 40 Zeichen).",
       );
     }
-    const description = idToken ? consoleRest(c.line, c.tokens, index + 1) : "";
+    const description = idToken
+      ? consoleRest(c.line, c.tokens, index + 1)
+      : "";
     await postDailyPanel(
       channel,
       setupId,
       description || "Hole dir hier deine täglichen Kekse ab!",
     );
+    console.log(`Neues Daily Setup erstellt. (daily_claim_${setupId})`);
+    console.log(`${c.by} hat ein neues Daily-Setup erstellt`);
   }
-  await consoleAudit(c.actor, `panel ${type} <#${channel.id}>`);
   return [`Panel "${type}" in #${channel.name} gepostet.`];
 }
 async function consoleCounting(c) {
@@ -10671,7 +11000,13 @@ async function consoleCounting(c) {
     countingData.direction = value < 0 ? -1 : 1;
     await saveCounting();
   });
-  await consoleAudit(c.actor, `counting set ${value}`);
+  await sendActionLog(
+    c.logUser,
+    "Counting System",
+    "Counting Reset (Admin)",
+    `Die Zahl wurde manuell auf **${value}** gesetzt.`,
+  );
+  console.log(`${c.by} hat die Zahl im Counting auf ${value} gesetzt`);
   return [`Die nächste Zahl ist jetzt ${value}.`];
 }
 async function consoleTicket(c) {
@@ -10691,10 +11026,10 @@ async function consoleTicket(c) {
     target ? target.username : "Unbekannt",
     days * 86400000,
   );
-  await consoleAudit(c.actor, `ticket block <@${userId}> ${days} Tage`);
-  return [
-    `${target ? target.username : userId} wurde für ${days} Tage von Tickets ausgeschlossen.`,
-  ];
+  console.log(
+    `${c.by} hat <@${userId}> von der Erstellung von Tickets ausgeschlossen`,
+  );
+  return [`<@${userId}> wurde für ${days} Tage von Tickets ausgeschlossen.`];
 }
 async function consoleAlt(c) {
   const networks = (await getSaData("alt_networks")) || {};
@@ -10721,10 +11056,18 @@ async function consoleAlt(c) {
       });
     }
     await setSaData("alt_networks", networks);
-    await consoleAudit(c.actor, `alt add <@${first}> <@${second}>`);
-    return [
-      `Die Accounts ${first} und ${second} wurden verknüpft (${group.length} Accounts in der Gruppe).`,
-    ];
+    await sendActionLog(
+      c.logUser,
+      null,
+      "Zweitaccount verknüpft",
+      `**Accounts:** <@${first}> und <@${second}>\n**Gruppe Gesamt:** ${group
+        .map(function (uid) {
+          return `<@${uid}>`;
+        })
+        .join(", ")}`,
+    );
+    console.log(`${c.by} hat einen Zweitaccount verifiziert`);
+    return [`Die Accounts <@${first}> und <@${second}> wurden verknüpft.`];
   }
   if (c.action === "remove") {
     if (!c.tokens[2]) throw new Error("Nutzung: alt remove <user>");
@@ -10733,6 +11076,7 @@ async function consoleAlt(c) {
     if (!linkedWith || !linkedWith.length) {
       throw new Error("Für diesen Account existieren keine Verknüpfungen.");
     }
+    const fullGroup = [targetId, ...linkedWith];
     delete networks[targetId];
     for (const id of linkedWith) {
       if (!networks[id]) continue;
@@ -10742,21 +11086,151 @@ async function consoleAlt(c) {
       if (!networks[id].length) delete networks[id];
     }
     await setSaData("alt_networks", networks);
-    await consoleAudit(c.actor, `alt remove <@${targetId}>`);
-    return [`Der Account ${targetId} wurde aus dem Netzwerk gelöst.`];
+    await sendActionLog(
+      c.logUser,
+      null,
+      "Zweitaccount entfernt",
+      `**Account:** <@${targetId}>\n**Vorherige Gruppe:** ${fullGroup
+        .map(function (uid) {
+          return `<@${uid}>`;
+        })
+        .join(", ")}`,
+    );
+    console.log(`${c.by} hat einen Zweitaccount entfernt`);
+    return [`Der Account <@${targetId}> wurde aus dem Netzwerk gelöst.`];
   }
   throw new Error("Nutzung: alt add <user> <user> | alt remove <user>");
 }
+async function consoleGiveaway(c) {
+  const t = c.tokens;
+  if (c.action === "reroll") {
+    if (!t[2] || !t[3] || !/^\d+$/.test(t[3].text) || parseInt(t[3].text, 10) < 1) {
+      throw new Error("Nutzung: giveaway reroll <id> <anzahl>");
+    }
+    const error = await rerollGiveaway(
+      client,
+      c.guild,
+      t[2].text,
+      parseInt(t[3].text, 10),
+      c.logUser,
+      function (action, user, details) {
+        return sendActionLog(user, "Giveaway System", action, details);
+      },
+    );
+    if (error) throw new Error(error);
+    return ["Reroll durchgeführt."];
+  }
+  if (c.action !== "start" || !t[2] || !t[3] || !t[4]) {
+    throw new Error(
+      'Nutzung: giveaway start <kanal> <dauer> "preis" ["text"] [winners=n] [roles=rolle,rolle]',
+    );
+  }
+  const channel = resolveConsoleChannel(c.guild, t[2].text);
+  assertCanSend(c.guild, channel);
+  const durationMs = parseDuration(t[3].text);
+  if (durationMs <= 0) {
+    throw new Error("Zeitformat ungültig (z. B. 1h, 30m, 1d).");
+  }
+  const positional = [];
+  let winnerCount = 1;
+  let requiredRoles = [];
+  for (const token of t.slice(4)) {
+    if (/^winners=/i.test(token.text)) {
+      winnerCount = Math.max(1, parseInt(token.text.split("=")[1], 10) || 1);
+    } else if (/^roles=/i.test(token.text)) {
+      requiredRoles = token.text
+        .slice(6)
+        .split(",")
+        .map(function (part) {
+          return part.trim();
+        })
+        .filter(Boolean)
+        .map(function (part) {
+          return resolveConsoleRole(c.guild, part);
+        });
+    } else {
+      positional.push(token.text);
+    }
+  }
+  const price = positional[0];
+  if (!price) throw new Error("Preis fehlt.");
+  const messageText = positional[1] || "Viel Glück 🍀";
+  requiredRoles = Array.from(new Set(requiredRoles));
+  const startTime = Date.now();
+  const giveawayData = {
+    channelId: channel.id,
+    startTime,
+    endTime: startTime + durationMs,
+    price,
+    messageText,
+    winnerCount,
+    requiredRoles,
+    hostId: c.identity.id,
+    participants: [],
+  };
+  const embed = new EmbedBuilder()
+    .setTitle(`:gift: Giveaway: ${price}`)
+    .setDescription(buildDescription(giveawayData, 0))
+    .setColor(EMBED_COLOR);
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`join_giveaway`)
+      .setLabel("Teilnehmen")
+      .setEmoji(GIVEAWAY_EMOJI)
+      .setStyle(ButtonStyle.Primary),
+  );
+  const giveawayMsg = await channel.send({
+    content: `<@&${config.roles.giveaways}>`,
+    embeds: [embed],
+    components: [row],
+  });
+  await updateActiveGiveaways(function (all) {
+    all[giveawayMsg.id] = giveawayData;
+  });
+  let details = `**Preis:** ${price}\n**Kanal:** ${channel}\n**Dauer:** ${t[3].text}\n**Gewinner:** ${winnerCount}`;
+  if (requiredRoles.length) {
+    details += `\n**Benötigte Rolle:** ${formatRoles(requiredRoles)}`;
+  }
+  await sendActionLog(
+    c.logUser,
+    "Giveaway System",
+    "Giveaway gestartet",
+    details,
+  );
+  console.log(`${c.by} hat ein Giveaway für ${price} in ${channel} erstellt.`);
+  return [`Giveaway gestartet. ID: ${giveawayMsg.id}`];
+}
+async function consoleBackup(c) {
+  if (c.action !== "list") throw new Error("Nutzung: backup list");
+  const backups = listBackups();
+  console.log(`${c.by} hat !backups genutzt.`);
+  if (!backups.length) return ["Es sind keine Backups vorhanden."];
+  return backups.map(function (backup) {
+    return `${backup.id} | ${backup.file} | ${(backup.size / 1048576).toFixed(2)} MB | ${new Date(backup.mtime).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}`;
+  });
+}
 async function consoleSys(c) {
   if (c.action === "restart") {
-    await consoleAudit(c.actor, "sys restart");
+    console.log(`${c.by} hat den Bot neu gestartet.`);
+    await sendActionLog(
+      c.logUser,
+      "System",
+      "Neustart",
+      "Der Bot wird über das Dashboard neu gestartet.",
+    );
     scheduleProcessCommand(["restart", PM2_APP_NAME]);
     return [
       "Der Bot wird neu gestartet. Das Dashboard ist in wenigen Sekunden wieder erreichbar.",
     ];
   }
   if (c.action === "stop") {
-    await consoleAudit(c.actor, "sys stop");
+    console.log(`${c.by} hat den Bot gestoppt.`);
+    await sendActionLog(
+      c.logUser,
+      "System",
+      "Stop",
+      "Der Bot wird über das Dashboard gestoppt.",
+    );
     scheduleProcessCommand(["stop", PM2_APP_NAME]);
     return [
       "Der Bot wird gestoppt. Das Dashboard ist danach nicht mehr erreichbar. Starten geht nur noch per SSH (pm2 start / pm2 restart).",
@@ -10778,10 +11252,15 @@ async function consoleSys(c) {
     }
     const lines = clipText(output, 1500).split("\n");
     if (/already up[- ]to[- ]date|bereits aktuell/i.test(output)) {
-      await consoleAudit(c.actor, "sys update (keine Änderungen)");
       return lines.concat("Keine Änderungen, es wird nicht neu gestartet.");
     }
-    await consoleAudit(c.actor, "sys update");
+    console.log(`${c.by} hat den Bot aktualisiert.`);
+    await sendActionLog(
+      c.logUser,
+      "System",
+      "Update",
+      `\`\`\`${clipText(output, 900)}\`\`\``,
+    );
     scheduleProcessCommand(["restart", PM2_APP_NAME]);
     return lines.concat("Der Bot wird neu gestartet.");
   }
@@ -10793,14 +11272,18 @@ async function executeConsoleCommand(actor, line) {
   const guild = client.guilds.cache.get(GUILD_ID);
   if (!guild) throw new Error("Server nicht verfügbar.");
   const what = tokens[0].text.toLowerCase();
+  if (what === "help" || what === "?") return CONSOLE_HELP_LINES;
+  const identity = await getActorIdentity(actor);
   const context = {
     actor,
     guild,
     tokens,
     line,
+    identity,
+    by: `<@${identity.id}>`,
+    logUser: identity.user,
     action: tokens[1] ? tokens[1].text.toLowerCase() : "",
   };
-  if (what === "help") return CONSOLE_HELP_LINES;
   if (what === "mod") return consoleMod(context);
   if (what === "bank") return consoleBank(context);
   if (what === "rank") {
@@ -10840,11 +11323,80 @@ async function executeConsoleCommand(actor, line) {
   if (what === "counting") return consoleCounting(context);
   if (what === "ticket") return consoleTicket(context);
   if (what === "alt") return consoleAlt(context);
+  if (what === "giveaway") return consoleGiveaway(context);
+  if (what === "backup") return consoleBackup(context);
   if (what === "sys") return consoleSys(context);
   throw new Error(
-    `Unbekannter Befehl "${tokens[0].text}". Mit "help" siehst du alle Befehle.`,
+    `Unbekannter Befehl "${tokens[0].text}". Tippe help für alle Befehle.`,
   );
 }
+app.get(
+  "/api/console/lists",
+  requireDashboardAuth,
+  requireDashboardAdmin,
+  async function (req, res) {
+    try {
+      const guild = client.guilds.cache.get(GUILD_ID);
+      if (!guild) {
+        return res.status(503).json({ error: "Server nicht verfügbar." });
+      }
+      const channels = [...guild.channels.cache.values()]
+        .filter(function (channel) {
+          return (
+            channel.type === ChannelType.GuildText ||
+            channel.type === ChannelType.GuildAnnouncement
+          );
+        })
+        .sort(function (a, b) {
+          const pa = a.parent ? a.parent.rawPosition : -1;
+          const pb = b.parent ? b.parent.rawPosition : -1;
+          return pa - pb || a.rawPosition - b.rawPosition;
+        })
+        .map(function (channel) {
+          return {
+            id: channel.id,
+            name: channel.name,
+            category: channel.parent ? channel.parent.name : null,
+          };
+        });
+      const roles = [...guild.roles.cache.values()]
+        .filter(function (role) {
+          return role.id !== guild.id && !role.managed;
+        })
+        .sort(function (a, b) {
+          return b.position - a.position;
+        })
+        .map(function (role) {
+          return { id: role.id, name: role.name };
+        });
+      const active = (await getGivData("activeGiveaways")) || {};
+      const ended = (await getGivData("endedGiveaways")) || {};
+      const giveaways = [];
+      for (const [id, giveaway] of Object.entries(ended)) {
+        giveaways.push({
+          id,
+          prize: giveaway.price,
+          ended: true,
+          time: giveaway.endTime || 0,
+        });
+      }
+      for (const [id, giveaway] of Object.entries(active)) {
+        giveaways.push({
+          id,
+          prize: giveaway.price,
+          ended: false,
+          time: giveaway.endTime || 0,
+        });
+      }
+      giveaways.sort(function (a, b) {
+        return b.time - a.time;
+      });
+      res.json({ channels, roles, giveaways });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  },
+);
 app.post(
   "/api/console/command",
   requireDashboardAuth,
@@ -10852,27 +11404,29 @@ app.post(
   express.json({ limit: "20kb" }),
   async function (req, res) {
     const actor = req.dashboardUser;
-    const key = "cmd:" + dashboardKey(actor.username);
-    if (limitBlocked(dashboardLimits, key, 30)) {
-      return res
-        .status(429)
-        .json({ error: "Zu viele Befehle. Bitte kurz warten." });
-    }
-    limitHit(dashboardLimits, key, 60 * 1000);
+    const guild = client.guilds.cache.get(GUILD_ID);
     const line = String((req.body && req.body.command) || "").trim();
     if (!line || line.length > 4000) {
       return res.status(400).json({ error: "Ungültiger Befehl." });
     }
+    pushSessionLines(actor, [`> ${guild ? mentionifyCommand(guild, line) : line}`]);
+    const key = "cmd:" + dashboardKey(actor.username);
+    if (limitBlocked(dashboardLimits, key, 30)) {
+      pushSessionLines(actor, ["Fehler: Zu viele Befehle. Bitte kurz warten."]);
+      return res.json({ ok: false });
+    }
+    limitHit(dashboardLimits, key, 60 * 1000);
     try {
       const lines = await executeConsoleCommand(actor, line);
+      pushSessionLines(actor, lines);
       statsCache.time = 0;
-      res.json({ ok: true, lines });
+      res.json({ ok: true });
     } catch (error) {
-      res.status(400).json({ error: error.message });
+      pushSessionLines(actor, [`Fehler: ${error.message}`]);
+      res.json({ ok: false });
     }
   },
 );
-const RETENTION_MS = 365 * 86400000;
 const PURGE_ROLE_IDS = [
   config.roles.economy,
   config.roles.giveawayDouble,
