@@ -21,7 +21,7 @@ Der Kekse-Bot ist ein Discord-Bot, der speziell für den Discord-Server [Cookiev
 | [app.js](https://github.com/CubxBuilder/Kekse-Bot/blob/main/app.js) | Bot Skript |
 | [database.js](https://github.com/CubxBuilder/Kekse-Bot/blob/main/database.js) | Datenbank |
 | [restore.mjs](https://github.com/CubxBuilder/Kekse-Bot/blob/main/restore.mjs) | Backups |
-| [public/](https://github.com/CubxBuilder/Kekse-Bot/tree/main/public) | Dashboard (für Moderation) |
+| [public/](https://github.com/CubxBuilder/Kekse-Bot/tree/main/public) | Dashboard (für Moderation) → https://kekse-bot.de |
 | [package.json](https://github.com/CubxBuilder/Kekse-Bot/blob/main/package.json) | Projektkonfiguration |
 
 ## Technologien
