@@ -48,4 +48,3 @@ Der Kekse-Bot ist ein Discord-Bot, der speziell für den Discord-Server [Cookiev
 - Socket.IO
 
 Dieses Repository enthält den Quellcode eines servergebundenen Projekts und ist nicht als eigenständige Bot-Vorlage vorgesehen.
-## Projektstruktur
