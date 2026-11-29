@@ -977,36 +977,45 @@
             border-bottom-right-radius: 0;
         }
         #console-form {
-            position: relative;
-            flex-shrink: 0;
-            background: rgba(0, 0, 0, 0.85);
-            border: 1px solid var(--border);
-            border-top-color: #1c1c1c;
-            border-radius: 0 0 var(--radius-sm) var(--radius-sm);
-        }
-        .console-input {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            padding: 6px 10px;
-        }
-        .console-prompt {
-            color: #4ade80;
-            font-family: "Courier New", monospace;
-            font-size: 13px;
-        }
-        #console-command {
-            flex: 1;
-            min-width: 0;
-            padding: 0;
-            background: transparent;
-            border: none;
-            outline: none;
-            color: #ffffff;
-            caret-color: #4ade80;
-            font-family: "Courier New", monospace;
-            font-size: 13px;
-        }
+    		position: sticky;
+    		bottom: 0;
+		    margin: 0 -10px -10px;
+    		padding: 0 10px;
+    		background: rgba(0, 0, 0, 0.3);
+		}
+		.console-input {
+    		display: flex;
+    		align-items: baseline;
+    		gap: 6px;
+    		padding: 2px 0;
+    		font-size: 13px;
+		}
+		.console-time,
+		.console-prompt {
+    		color: #ffffff;
+    		font-family: "Segoe UI", system-ui, sans-serif;
+    		font-size: 13px;
+		}
+		.console-prompt {
+    		animation: prompt-blink 1s step-end infinite;
+		}
+		@keyframes prompt-blink {
+   		 0% { opacity: 1; }
+    		50% { opacity: 0; }
+		}
+		#console-command {
+   			 flex: 1;
+    		min-width: 0;
+    		padding: 0;
+    		background: transparent;
+		    border: none;
+    		outline: none;
+    		color: #ffffff;
+    		caret-color: #ffffff;
+    		font-family: "Segoe UI", system-ui, sans-serif;
+    		font-size: 13px;
+   		 	line-height: normal;
+		}
         #console-tab {
             display: none;
             padding: 2px 8px;
@@ -1225,7 +1234,7 @@
                     </select>
                 </h3>
                 <div class="console" id="console">
-                    <div class="no-logs">Warte auf Logs...</div>
+                    <div id="console-logs"><div class="no-logs">Warte auf Logs...</div></div>
                 </div>
             </article>
             <article>
@@ -1804,13 +1813,18 @@ const CONSOLE_SPEC = {
                 await adminRequest("/api/console/command", { command });
             } catch (error) {
                 const con = $("console");
-                con.insertAdjacentHTML("beforeend", '<div class="log-line log-error"><span class="log-body">Fehler: ' + escapeHTML(error.message) + "</span></div>");
+                $("console-logs").insertAdjacentHTML("beforeend", '<div class="log-line log-error"><span class="log-body">Fehler: ' + escapeHTML(error.message) + "</span></div>");
                 con.scrollTop = con.scrollHeight;
                 return;
             }
             fetchLogs();
         }
-        function setupConsoleInput(level) {
+        let consoleClockTimer = null;
+		function tickConsoleClock() {
+    		const el = $("console-time");
+    		if (el) el.textContent = new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+		}
+		function setupConsoleInput(level) {
             const allowed = (LEVEL_RANK[level] || 0) >= LEVEL_RANK.admin;
             let form = $("console-form");
             if (!allowed) {
@@ -1822,21 +1836,20 @@ const CONSOLE_SPEC = {
                 return;
             }
             const con = $("console");
-            const terminal = document.createElement("div");
-            terminal.id = "terminal";
-            con.parentNode.insertBefore(terminal, con);
-            terminal.appendChild(con);
             form = document.createElement("form");
             form.id = "console-form";
             form.setAttribute("autocomplete", "off");
             form.innerHTML =
                 '<div id="console-suggest" hidden></div>' +
                 '<div class="console-input">' +
-                '<span class="console-prompt">&gt;</span>' +
-                '<input id="console-command" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" maxlength="4000" placeholder="Befehl eingeben (Tab = Vorschläge, help = Hilfe)" />' +
+                '<span class="console-time" id="console-time"></span>' +
+				'<span class="console-prompt">&gt;</span>' +
+                '<input id="console-command" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" maxlength="4000" />' +
                 '<button type="button" id="console-tab" tabindex="-1">⇥</button>' +
                 "</div>";
-            terminal.appendChild(form);
+            con.appendChild(form);
+			tickConsoleClock();
+			if (!consoleClockTimer) consoleClockTimer = setInterval(tickConsoleClock, 1000);
             const input = $("console-command");
             form.addEventListener("submit", submitConsoleCommand);
             $("console-suggest").addEventListener("mousedown", function (event) {
@@ -1894,7 +1907,7 @@ const CONSOLE_SPEC = {
                     input.value = consoleHistory[consoleHistoryIndex] || "";
                 }
             });
-            terminal.addEventListener("click", function () {
+            con.addEventListener("click", function () {
                 if (window.matchMedia("(pointer: coarse)").matches) return;
                 if (window.getSelection().toString()) return;
                 input.focus();
@@ -2478,7 +2491,7 @@ const CONSOLE_SPEC = {
                 updateLogDays(d);
                 const con = $("console");
                 if (!d.logs || !d.logs.length) {
-                    con.innerHTML = '<div class="no-logs">Keine Logs für diesen Tag.</div>';
+                    $("console-logs").innerHTML = '<div class="no-logs">Keine Logs für diesen Tag.</div>';
                     consoleInitialized = selectedLogDay !== "today";
                     return;
                 }
@@ -2488,7 +2501,7 @@ const CONSOLE_SPEC = {
                     con.scrollHeight - con.clientHeight <= top + 15;
                 const mentionCtx = buildMentionContext(d.mentions);
                 if (logRenderCache.size > 5000) logRenderCache.clear();
-                con.innerHTML = d.logs
+                $("console-logs").innerHTML = d.logs
                     .map(function (l) {
                         const logText = l.m || "";
                         const key = l.t + "|" + logText;
