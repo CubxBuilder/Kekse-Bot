@@ -965,6 +965,69 @@
             z-index: 1;
             background: var(--bg-surface);
         }
+#console-form {
+            flex-shrink: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .console-input {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .console-prompt {
+            color: var(--text-secondary);
+            font-family: "Courier New", monospace;
+        }
+        #console-command {
+            flex: 1;
+            min-width: 0;
+            padding: 7px 10px;
+            background: var(--bg-input);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            color: white;
+            font-family: "Courier New", monospace;
+            font-size: 13px;
+            outline: none;
+        }
+        #console-command:focus {
+            border-color: #888;
+        }
+        #console-send {
+            padding: 7px 12px;
+            background: #22222a;
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            font-size: 0.78rem;
+            cursor: pointer;
+        }
+        #console-send:disabled {
+            opacity: 0.4;
+            cursor: wait;
+        }
+        #console-result {
+            max-height: 140px;
+            overflow: auto;
+            padding: 8px 10px;
+            background: var(--bg-input);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            font-family: "Courier New", monospace;
+            font-size: 0.75rem;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            color: var(--text-secondary);
+        }
+        #console-result.error {
+            color: #f87171;
+        }
+        @media (max-width: 600px) {
+            #console-command {
+                font-size: 16px;
+            }
+        }
         .privacy {
             margin-left: auto;
             text-decoration: none;
@@ -1430,10 +1493,83 @@
             $("verify-step").hidden = true;
             $("setup-step").hidden = true;
             $("login-message").textContent = message;
-            $("login-password").value = "";
+			$("login-password").value = "";
+            setupConsoleInput(null);
             $("accounts-admin").style.display = "none";
             closeAccountDialog();
             currentChallengeId = null;
+        }
+const consoleHistory = [];
+        let consoleHistoryIndex = 0;
+        let consoleBusy = false;
+        function consoleNeedsConfirm(command) {
+            return /^(sys\s|deldata\s|clear\s|mod\s+(ban|kick)\s|srank\s+kick\s)/i.test(command);
+        }
+        function showConsoleResult(text, isError) {
+            const box = $("console-result");
+            if (!box) return;
+            box.textContent = text;
+            box.className = isError ? "error" : "";
+            box.hidden = false;
+            box.scrollTop = 0;
+        }
+        async function submitConsoleCommand(event) {
+            event.preventDefault();
+            const input = $("console-command");
+            const command = input.value.trim();
+            if (!command || consoleBusy) return;
+            if (consoleNeedsConfirm(command) && !confirm("Befehl wirklich ausführen?\n\n" + command)) return;
+            if (consoleHistory[consoleHistory.length - 1] !== command) consoleHistory.push(command);
+            consoleHistoryIndex = consoleHistory.length;
+            consoleBusy = true;
+            $("console-send").disabled = true;
+            showConsoleResult("> " + command + "\nWird ausgeführt...", false);
+            try {
+                const data = await adminRequest("/api/console/command", { command });
+                input.value = "";
+                showConsoleResult("> " + command + "\n" + data.lines.join("\n"), false);
+                fetchStats();
+            } catch (error) {
+                showConsoleResult("> " + command + "\n" + error.message, true);
+            } finally {
+                consoleBusy = false;
+                const send = $("console-send");
+                if (send) send.disabled = false;
+                const field = $("console-command");
+                if (field) field.focus();
+            }
+        }
+        function setupConsoleInput(level) {
+            const allowed = (LEVEL_RANK[level] || 0) >= LEVEL_RANK.admin;
+            let form = $("console-form");
+            if (!allowed) {
+                if (form) form.remove();
+                return;
+            }
+            if (form) return;
+            form = document.createElement("form");
+            form.id = "console-form";
+            form.innerHTML =
+                '<div class="console-input">' +
+                '<span class="console-prompt">&gt;</span>' +
+                '<input id="console-command" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="4000" placeholder="Befehl eingeben, z. B. help" />' +
+                '<button type="submit" id="console-send">Senden</button>' +
+                "</div>" +
+                '<pre id="console-result" hidden></pre>';
+            $("console").insertAdjacentElement("afterend", form);
+            form.addEventListener("submit", submitConsoleCommand);
+            $("console-command").addEventListener("keydown", function (event) {
+                const field = event.currentTarget;
+                if (event.key === "ArrowUp" && consoleHistory.length) {
+                    consoleHistoryIndex = Math.max(0, consoleHistoryIndex - 1);
+                    field.value = consoleHistory[consoleHistoryIndex];
+                    event.preventDefault();
+                } else if (event.key === "ArrowDown") {
+                    consoleHistoryIndex = Math.min(consoleHistory.length, consoleHistoryIndex + 1);
+                    field.value = consoleHistory[consoleHistoryIndex] || "";
+                    event.preventDefault();
+                }
+            });
         }
         async function showDashboard(level) {
             authLevel = level;
@@ -1442,7 +1578,8 @@
             set("auth-level", LEVEL_NAMES[level] || level);
             const isAdminLevel = (LEVEL_RANK[level] || 0) >= LEVEL_RANK.admin;
             $("accounts-admin").style.display = isAdminLevel ? "flex" : "none";
-            $("account-create-btn").style.display = level === "super" ? "" : "none";
+			$("account-create-btn").style.display = level === "super" ? "" : "none";
+            setupConsoleInput(level);
             if (location.search) {
                 window.history.replaceState(
                     {},
