@@ -20,11 +20,15 @@ Der Kekse-Bot ist ein Discord-Bot, der speziell für den Discord-Server [Cookiev
 - Backup- und Wiederherstellungssystem
 
 ### Casino
-- Blackjack
 - Roulette
-- Slots
 - Coinflip
-- Weitere Casino-Spiele
+- Jackpot
+- Crash
+- Higher Lower
+- Blackjack
+- Slot
+- Schere Stein Papier (Multiplayer)
+- Coinflip (Multiplayer)
 
 ## Projektstruktur
 | Datei / Ordner | Beschreibung |
