@@ -4509,7 +4509,11 @@ const rewards = [
 {type:"item",item:"xp60",amount:1,text:"1x Counting XP Booster (60 Min)"},
 {type:"special",text:"10.000 Kekse, 1x VIP-Rolle (7d), 1x Weihnachts-Keks 2026"}
 ];
-const getDay=()=>24;
+const getDay=()=>{
+const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Berlin",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());
+const values=Object.fromEntries(parts.map(p=>[p.type,p.value]));
+return values.year==="2026"&&values.month==="12"?Number(values.day):0;
+};
 const buildPanel=(day)=>{
 const getDate=()=>{
 const parts=new Intl.DateTimeFormat("de-DE",{timeZone:"Europe/Berlin",day:"2-digit",month:"2-digit",year:"numeric"}).format(new Date());
