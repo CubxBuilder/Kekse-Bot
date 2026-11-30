@@ -4478,9 +4478,7 @@ if (cmd === "oven") {
     }
   });
 }
-export async function setupAdventCalendar2026(client) {
-const channel = await client.channels.fetch(config.channels.msg).catch(() => null);
-if (!channel) throw new Error("Adventskalender-Channel nicht gefunden.");
+export async function advent2026(client) {
 const rewards = [
 {type:"cookies",amount:500,text:"500 Kekse"},
 {type:"xp",amount:100,text:"100 XP"},
@@ -4507,48 +4505,67 @@ const rewards = [
 {type:"item",item:"xp60",amount:1,text:"1x Counting XP Booster (60 Min)"},
 {type:"special",text:"10.000 Kekse, 1x VIP-Rolle (7d), 1x Weihnachts-Keks 2026"}
 ];
-const getDay = () => {
-const parts = new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Berlin",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());
-const values = Object.fromEntries(parts.map(p=>[p.type,p.value]));
+const getDay=()=>{
+const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Berlin",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());
+const values=Object.fromEntries(parts.map(p=>[p.type,p.value]));
 return values.year==="2026"&&values.month==="12"?Number(values.day):0;
 };
-const buildPanel = (day) => {
-const history = day>1?rewards.slice(0,Math.min(day-1,24)).map((r,i)=>`<:cookie:> **${i+1}. Dezember:** ${r.text}`).join("\n"):"Noch keine vergangenen Türchen";
-const current = day>=1&&day<=24?`**Türchen ${day}:** ${rewards[day-1].text}`:"Der Adventskalender ist derzeit nicht verfügbar.";
-const embed = new EmbedBuilder().setColor(0xffffff).setTitle("🎄 Adventskalender").setDescription(`${current}\n\n**Bisherige Belohnungen**\n${history}`).setFooter({text:"Kekse Clan | Weihnachten 2026"});
-const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("advent2026_claim").setLabel(day>=1&&day<=24?`Türchen ${day} öffnen`:"Adventskalender").setStyle(ButtonStyle.Success).setDisabled(day<1||day>24));
+const buildPanel=(day)=>{
+const history=day>1?rewards.slice(0,Math.min(day-1,24)).map((r,i)=>`**${i+1}. Dezember:** ${r.text}`).join("\n"):"Noch keine vergangenen Türchen";
+const current=day>=1&&day<=24?`**Türchen ${day}:** ${rewards[day-1].text}`:"Der Adventskalender ist derzeit nicht verfügbar.";
+const embed=new EmbedBuilder().setColor(0xffffff).setTitle("🎄 Adventskalender 2026").setDescription(`${current}\n\n**Vergangene Türchen**\n${history}`).setFooter({text:"Kekse Clan | Weihnachten 2026"});
+const row=new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("advent2026_claim").setLabel(day>=1&&day<=24?`Türchen ${day} öffnen`:"Adventskalender öffnen").setStyle(ButtonStyle.Success));
 return {embeds:[embed],components:[row]};
 };
-const day = getDay();
-const panel = await channel.send(buildPanel(day));
-const handler = async interaction => {
-if (!interaction.isButton()||interaction.customId!=="advent2026_claim") return;
-const today = getDay();
-if (today<1||today>24) return interaction.reply({content:"Der Adventskalender ist derzeit nicht verfügbar.",flags:MessageFlags.Ephemeral});
-const userId = interaction.user.id;
-if (!interaction.guild) return;
-const member = await interaction.guild.members.fetch(userId).catch(()=>null);
-if (!member||!member.roles.cache.has(config.roles.economy)) return interaction.reply({content:"Du benötigst ein registriertes Kekse-Konto, um das Türchen zu öffnen.",flags:MessageFlags.Ephemeral});
-const eco = await getEcoData(userId);
-if (!eco||eco.blocked) return interaction.reply({content:"Dein Konto ist gesperrt oder nicht verfügbar.",flags:MessageFlags.Ephemeral});
-const key = `advent2026_${userId}`;
-const data = await dbGet("economy",key)||{claimed:{}};
-if (data.claimed?.[today]) return interaction.reply({content:"Du hast das heutige Türchen bereits geöffnet.",flags:MessageFlags.Ephemeral});
-const reward = rewards[today-1];
-try {
-if (reward.type==="cookies") {
+const panelKey="advent2026_panel";
+const panelData=await dbGet("economy",panelKey);
+if(panelData){
+const panelChannel=await client.channels.fetch(panelData.channelId).catch(()=>null);
+if(panelChannel){
+const panelMessage=await panelChannel.messages.fetch(panelData.messageId).catch(()=>null);
+if(panelMessage) await panelMessage.edit(buildPanel(getDay())).catch(()=>{});
+}
+}
+const messageHandler=async msg=>{
+if(msg.author.bot||!msg.guild||msg.content.trim()!=="!setup_advent2026")return;
+const existing=await dbGet("economy",panelKey);
+if(existing)return msg.reply("Das Adventskalender-Panel wurde bereits erstellt.");
+const panel=await msg.channel.send(buildPanel(getDay()));
+await dbSet("economy",panelKey,{channelId:msg.channel.id,messageId:panel.id});
+await msg.reply("Das Adventskalender-Panel wurde erstellt und gespeichert.");
+};
+const buttonHandler=async interaction=>{
+if(!interaction.isButton()||interaction.customId!=="advent2026_claim")return;
+const today=getDay();
+const panelInfo=await dbGet("economy",panelKey);
+if(panelInfo&&interaction.message.id===panelInfo.messageId){
+await interaction.message.edit(buildPanel(today)).catch(()=>{});
+}
+if(today<1||today>24)return interaction.reply({content:"Der Adventskalender ist derzeit nicht verfügbar.",flags:MessageFlags.Ephemeral});
+if(!interaction.guild)return;
+const userId=interaction.user.id;
+const member=await interaction.guild.members.fetch(userId).catch(()=>null);
+if(!member||!member.roles.cache.has(config.roles.economy))return interaction.reply({content:"Du benötigst ein registriertes Kekse-Konto, um das Türchen zu öffnen.",flags:MessageFlags.Ephemeral});
+const eco=await getEcoData(userId);
+if(!eco||eco.blocked)return interaction.reply({content:"Dein Konto ist gesperrt oder nicht verfügbar.",flags:MessageFlags.Ephemeral});
+const key=`advent2026_${userId}`;
+const data=await dbGet("economy",key)||{claimed:{}};
+if(data.claimed?.[today])return interaction.reply({content:"Du hast das heutige Türchen bereits geöffnet.",flags:MessageFlags.Ephemeral});
+const reward=rewards[today-1];
+try{
+if(reward.type==="cookies"){
 eco.balance=(eco.balance||0)+reward.amount;
-if (!eco.userId) eco.userId=userId;
-if (!eco.username) eco.username=interaction.user.username;
+if(!eco.userId)eco.userId=userId;
+if(!eco.username)eco.username=interaction.user.username;
 await setEcoData(userId,eco);
 await logTransaction(userId,reward.amount,"plus",`Adventskalender 2026 - Türchen ${today}`);
 }
-if (reward.type==="xp") await addXP(userId,reward.amount,client);
-if (reward.type==="item") await updateInventory(userId,inv=>{inv.items[reward.item]=(inv.items[reward.item]||0)+reward.amount;});
-if (today===24) {
+if(reward.type==="xp")await addXP(userId,reward.amount,client);
+if(reward.type==="item")await updateInventory(userId,inv=>{inv.items[reward.item]=(inv.items[reward.item]||0)+reward.amount;});
+if(today===24){
 eco.balance=(eco.balance||0)+10000;
-if (!eco.userId) eco.userId=userId;
-if (!eco.username) eco.username=interaction.user.username;
+if(!eco.userId)eco.userId=userId;
+if(!eco.username)eco.username=interaction.user.username;
 await setEcoData(userId,eco);
 await logTransaction(userId,10000,"plus","Adventskalender 2026 - Türchen 24");
 await updateInventory(userId,inv=>{inv.items.vip=(inv.items.vip||0)+1;});
@@ -4558,13 +4575,14 @@ data.claimed=data.claimed||{};
 data.claimed[today]=Date.now();
 await dbSet("economy",key,data);
 await interaction.reply({content:`🎄 Du hast **Türchen ${today}** geöffnet und **${reward.text}** erhalten!${today===24?" Zusätzlich erhältst du 10.000 Kekse, 1x VIP-Rolle (7d) und 1x Weihnachts-Keks 2026.":""}`,flags:MessageFlags.Ephemeral});
-} catch(error) {
+}catch(error){
 console.error("Adventskalender-Fehler:",error);
-if (!interaction.replied&&!interaction.deferred) await interaction.reply({content:"Beim Öffnen des Türchens ist ein Fehler aufgetreten.",flags:MessageFlags.Ephemeral}).catch(()=>{});
+if(!interaction.replied&&!interaction.deferred)await interaction.reply({content:"Beim Öffnen des Türchens ist ein Fehler aufgetreten.",flags:MessageFlags.Ephemeral}).catch(()=>{});
 }
 };
-client.on("interactionCreate",handler);
-return {panel,handler};
+client.on("messageCreate",messageHandler);
+client.on("interactionCreate",buttonHandler);
+return {messageHandler,buttonHandler};
 }
 const AUDIT_CONSOLE_TEXT = {
   [AuditLogEvent.ThreadCreate]: (id) => `einen Thread erstellt: <#${id}>`,
@@ -14171,7 +14189,7 @@ client.once("clientReady", async () => {
     await setupVoiceModToggle(client);
     await handleSystemCommand(client);
     // events
-    await setupAdventCalendar2026(client);
+    await advent2026(client);
     startVoiceXpTracker(client);
     checkShopExpirations().catch(console.error);
     setInterval(function () {
