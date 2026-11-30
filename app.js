@@ -4511,10 +4511,10 @@ const getDate=()=>{
 const parts=new Intl.DateTimeFormat("de-DE",{timeZone:"Europe/Berlin",day:"2-digit",month:"2-digit",year:"numeric"}).format(new Date());
 return parts;
 };
-const formatReward=(i)=>i+1<day?`${i+1} | ${rewards[i].text}`:`${i+1} | Geschlossen`;
+const formatReward=(i)=>i+1<day?`**${i+1}** | ${rewards[i].text}`:`${i+1} | Geschlossen`;
 const first=rewards.slice(0,12).map((r,i)=>formatReward(i)).join("\n");
 const second=rewards.slice(12,24).map((r,i)=>formatReward(i+12)).join("\n");
-const embed=new EmbedBuilder().setColor(0xffffff).setTitle("🎄 Adventskalender 2026").setDescription(`**Heute:** ${getDate()}`).addFields({name:"Türchen:",value:first},{name:" ",value:second}).setFooter({text:"Kekse Clan | Weihnachten 2026"});
+const embed=new EmbedBuilder().setColor(0xffffff).setTitle("🎄 Adventskalender 2026").setDescription(`**Heute:** ${getDate()}`).addFields({name:"Türchen:",value:first, inline: true},{name:" ",value:second, inline: true}).setFooter({text:"Kekse Clan | Weihnachten 2026"});
 const row=new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("advent2026_claim").setLabel(day>=1&&day<=24?`Türchen ${day} öffnen`:"Adventskalender öffnen").setStyle(ButtonStyle.Success));
 return {embeds:[embed],components:[row]};
 };
