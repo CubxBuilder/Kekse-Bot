@@ -4513,7 +4513,7 @@ const values = Object.fromEntries(parts.map(p=>[p.type,p.value]));
 return values.year==="2026"&&values.month==="12"?Number(values.day):0;
 };
 const buildPanel = (day) => {
-const history = day>1?rewards.slice(0,Math.min(day-1,24)).map((r,i)=>`<:cookie:> **${i+1}. Dezember:** ${r.text}`).join("\n"):"Noch keine vergangenen Türchen.");
+const history = day>1?rewards.slice(0,Math.min(day-1,24)).map((r,i)=>`<:cookie:> **${i+1}. Dezember:** ${r.text}`).join("\n"):"Noch keine vergangenen Türchen";
 const current = day>=1&&day<=24?`**Türchen ${day}:** ${rewards[day-1].text}`:"Der Adventskalender ist derzeit nicht verfügbar.";
 const embed = new EmbedBuilder().setColor(0xffffff).setTitle("🎄 Adventskalender").setDescription(`${current}\n\n**Bisherige Belohnungen**\n${history}`).setFooter({text:"Kekse Clan | Weihnachten 2026"});
 const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("advent2026_claim").setLabel(day>=1&&day<=24?`Türchen ${day} öffnen`:"Adventskalender").setStyle(ButtonStyle.Success).setDisabled(day<1||day>24));
