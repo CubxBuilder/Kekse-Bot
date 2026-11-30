@@ -9317,7 +9317,7 @@ app.get("/api/stats", requireDashboardAuth, async (req, res) => {
       users: userCount,
       bots: botCount,
       uptime: Math.floor(process.uptime()),
-      version: "3.2.3",
+      version: "3.4.15",
       lastRestart: Math.round(Date.now() - process.uptime() * 1000),
       ping: {
         now: client.ws.ping || globalBotStats.pingNow || 0,
