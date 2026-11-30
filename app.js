@@ -4505,7 +4505,7 @@ const rewards = [
 {type:"item",item:"xp60",amount:1,text:"1x Counting XP Booster (60 Min)"},
 {type:"special",text:"10.000 Kekse, 1x VIP-Rolle (7d), 1x Weihnachts-Keks 2026"}
 ];
-const getDay=()=>2;
+const getDay=()=>3;
 const buildPanel=(day)=>{
 const history=day>1?rewards.slice(0,Math.min(day-1,24)).map((r,i)=>`**${i+1}. Dezember:** ${r.text}`).join("\n"):"Noch keine vergangenen Türchen";
 const current=day>=1&&day<=24?`**Türchen ${day}:** ${rewards[day-1].text}`:"Der Adventskalender ist derzeit nicht verfügbar.";
