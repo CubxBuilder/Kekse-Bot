@@ -1,4 +1,4 @@
-import {
+  import {
   Client,
   ModalBuilder,
   REST,
@@ -1123,6 +1123,7 @@ function normalizeInventory(raw) {
         : 0;
     inv.items[type] = Math.max(0, count);
   }
+  inv.items.christmasCookie = Math.max(0,Number(source.items?.christmasCookie)||0);
   return inv;
 }
 let inventoryQueue = Promise.resolve();
@@ -1236,6 +1237,9 @@ async function buildInventoryView(member) {
         value: type,
       });
     }
+  }
+  if (inv.items.christmasCookie > 0) {
+    ownedLines.push(`${formatNumber(inv.items.christmasCookie)}x **Weihnachts-Keks 2026**`);
   }
   const embed = new EmbedBuilder()
     .setColor(0xffffff)
@@ -4573,7 +4577,7 @@ if(!eco.username)eco.username=interaction.user.username;
 await setEcoData(userId,eco);
 await logTransaction(userId,10000,"plus","Adventskalender 2026 - Türchen 24");
 await updateInventory(userId,inv=>{inv.items.vip=(inv.items.vip||0)+1;});
-data.christmasCookie=(data.christmasCookie||0)+1;
+await updateInventory(userId,inv=>{inv.items.christmasCookie=(inv.items.christmasCookie||0)+1;});
 }
 data.claimed=data.claimed||{};
 data.claimed[today]=Date.now();
