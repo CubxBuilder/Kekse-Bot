@@ -4512,8 +4512,8 @@ const parts=new Intl.DateTimeFormat("de-DE",{timeZone:"Europe/Berlin",day:"2-dig
 return parts;
 };
 const formatReward=(i)=>{
-const num=String(i+1).padStart(2," ");
-return i+1<day?`\`${num} |\` ${rewards[i].text}`:`\`${num} |\` Geschlossen`;
+const num=String(i+1).padStart(2,"0");
+return i+1<day?`**${num}** | \`${rewards[i].text}\``:`**${num}** | \`Geschlossen\``;
 };
 const first=rewards.slice(0,12).map((r,i)=>formatReward(i)).join("\n");
 const second=rewards.slice(12,24).map((r,i)=>formatReward(i+12)).join("\n");
