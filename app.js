@@ -4438,6 +4438,9 @@ if (cmd === 'marathon') {
         isMarathonRunning = false;
     }
   }
+    if (cmd === "time") {
+      return msg.reply(`UTC: ${new Date().toLocaleString("de-DE", { timeZone: "UTC" })}\nDeutschland: ${new Date().toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}`);
+    }
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const activeOvens = new Set();
 if (cmd === "oven") {
