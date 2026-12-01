@@ -4517,10 +4517,6 @@ export async function wither(client) {
     if (msg.author.bot || !msg.guild || msg.guild.id !== GUILD_ID) return;
     await markActivity(msg.author.id).catch(() => {});
   });
-  client.on("interactionCreate", async (interaction) => {
-    if (!interaction.guild || interaction.guild.id !== GUILD_ID || interaction.user.bot) return;
-    await markActivity(interaction.user.id).catch(() => {});
-  });
   const applyWither = async () => {
     const StorageModel = mongoose.model("BotStorage");
     const accounts = await StorageModel.find({ namespace: "economy", key: /^\d+$/ }).lean();
