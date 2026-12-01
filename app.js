@@ -2409,6 +2409,16 @@ export async function initEconomySystem(client) {
             value: "\u200b",
             inline: true,
           },
+          {
+            name: "🥠 Glückskeks",
+            value: "`100 Kekse (Basispreis)`",
+            inline: true,
+          },
+          {
+            name: "\u200b",
+            value: "\u200b",
+            inline: true,
+          },
         )
         .setFooter({
             text: "Ab einem Kontostand von 100.000 Keksen steigen die Preise um 2% des Betrags.\nGekaufte Items löst du mit \`!inventory\` ein. Für den Einkauf benötigst du ein registriertes Konto (!bank create).",
@@ -2443,6 +2453,7 @@ export async function initEconomySystem(client) {
         [
           ["shop_vip", "VIP-Rolle", "💎"],
           ["shop_charred", "Verkohlter Keks", "🍪"],
+          ["shop_compliment", "Glückskeks", "🥠"],
         ].map(([id, label, emoji]) =>
           new ButtonBuilder()
             .setCustomId(id)
