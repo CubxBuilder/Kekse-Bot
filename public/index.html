@@ -1143,7 +1143,40 @@
 		#console .log-error .log-body * {
  		   color: #f87171;
 		}
-    </style>
+        #console {
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            padding: 0;
+        }
+        #console::before {
+            position: absolute;
+            inset: 0;
+            width: auto;
+            height: auto;
+            margin: 0;
+        }
+        #console #console-logs {
+            flex: 1;
+            min-height: 0;
+            padding: 10px;
+            overflow-x: hidden;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            overscroll-behavior: contain;
+        }
+        #console #console-form {
+            position: relative;
+            bottom: auto;
+            flex: none;
+            margin: 0;
+            padding: 0 10px;
+            background: rgba(0, 0, 0, 0.3);
+            border: none;
+            border-top: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 0;
+        }
+</style>
 </head>
 <body>
     <div id="dashboard-shell">
@@ -1588,7 +1621,7 @@ const CONSOLE_SPEC = {
         };
         const CONSOLE_DURATIONS = ["10m", "30m", "1h", "6h", "12h", "1d", "7d", "28d"];
         const CONSOLE_CONFIRM = true;
-        let consoleLists = { time: 0, channels: [], roles: [], giveaways: [] };
+		let consoleLists = { time: 0, channels: [], roles: [], giveaways: [], allowed: null };
         let consoleListsPromise = null;
         const consoleHistory = [];
         let consoleHistoryIndex = 0;
@@ -1627,6 +1660,17 @@ const CONSOLE_SPEC = {
             }
             return { tokens, index, start, end };
         }
+		function consoleCommandAllowed(name) {
+            if (name === "help") return true;
+            const allowed = consoleLists.allowed;
+            return !allowed || Object.prototype.hasOwnProperty.call(allowed, name);
+        }
+        function consoleActionAllowed(what, action) {
+            const allowed = consoleLists.allowed;
+            if (!allowed) return true;
+            const entry = allowed[what];
+            return entry === true || (Array.isArray(entry) && entry.includes(action));
+        }
         function consoleSlotType(tokens, index) {
             if (index === 0) return { type: "command" };
             const spec = CONSOLE_SPEC[tokens[0].text.toLowerCase()];
@@ -1634,7 +1678,15 @@ const CONSOLE_SPEC = {
             let slots;
             let position;
             if (spec.actions) {
-                if (index === 1) return { type: "action", options: Object.keys(spec.actions) };
+                if (index === 1) {
+                    const what = tokens[0].text.toLowerCase();
+                    return {
+                        type: "action",
+                        options: Object.keys(spec.actions).filter(function (name) {
+                            return consoleActionAllowed(what, name);
+                        }),
+                    };
+                }
                 slots = spec.actions[tokens[1].text.toLowerCase()];
                 position = index - 2;
                 if (!slots) return { type: "none" };
@@ -1654,6 +1706,7 @@ const CONSOLE_SPEC = {
                             channels: data.channels || [],
                             roles: data.roles || [],
                             giveaways: data.giveaways || [],
+                            allowed: data.allowed || null,
                         };
                     })
                     .finally(function () {
@@ -1668,7 +1721,7 @@ const CONSOLE_SPEC = {
         function consoleItemsFor(info, tokens) {
             const type = info.type;
             if (type === "command") {
-                return Object.keys(CONSOLE_SPEC).map(function (name) {
+                return Object.keys(CONSOLE_SPEC).filter(consoleCommandAllowed).map(function (name) {
                     return { value: name, label: name, sub: "" };
                 });
             }
@@ -1760,6 +1813,7 @@ const CONSOLE_SPEC = {
         }
         async function consoleOpenSuggestions() {
             const input = $("console-command");
+            await ensureConsoleLists().catch(function () {});
             const slot = consoleSlot(input.value, input.selectionStart);
             const info = consoleSlotType(slot.tokens, slot.index);
             let items = [];
@@ -1818,7 +1872,94 @@ const CONSOLE_SPEC = {
     		const el = $("console-time");
     		if (el) el.textContent = new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 		}
-		function setupConsoleInput(level) {
+function setupConsoleInput(level) {
+            const allowed = (LEVEL_RANK[level] || 0) >= LEVEL_RANK.mod;
+            let form = $("console-form");
+            if (!allowed) {
+                if (form) form.hidden = true;
+                return;
+            }
+            if (form) {
+                form.hidden = false;
+                return;
+            }
+            const con = $("console");
+            form = document.createElement("form");
+            form.id = "console-form";
+            form.setAttribute("autocomplete", "off");
+            form.innerHTML =
+                '<div id="console-suggest" hidden></div>' +
+                '<div class="console-input">' +
+                '<span class="console-prompt">&gt;</span>' +
+                '<input id="console-command" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" maxlength="4000" placeholder="Befehl eingeben (Tab = Vorschläge, help = Hilfe)" />' +
+                '<button type="button" id="console-tab" tabindex="-1">⇥</button>' +
+                "</div>";
+            con.appendChild(form);
+            const input = $("console-command");
+            form.addEventListener("submit", submitConsoleCommand);
+            $("console-suggest").addEventListener("mousedown", function (event) {
+                const node = event.target.closest(".suggest-item");
+                if (!node) return;
+                event.preventDefault();
+                consoleApplySuggestion(Number(node.dataset.index));
+            });
+            $("console-tab").addEventListener("mousedown", function (event) {
+                event.preventDefault();
+            });
+            $("console-tab").addEventListener("click", function () {
+                if (consoleSuggest.open && consoleSuggest.items.length) consoleMoveSuggest(1);
+                else consoleOpenSuggestions();
+                input.focus();
+            });
+            input.addEventListener("input", consoleCloseSuggest);
+            input.addEventListener("blur", consoleCloseSuggest);
+            input.addEventListener("keydown", function (event) {
+                if (event.key === "Tab") {
+                    event.preventDefault();
+                    if (consoleSuggest.open && consoleSuggest.items.length) consoleMoveSuggest(event.shiftKey ? -1 : 1);
+                    else consoleOpenSuggestions();
+                    return;
+                }
+                if (consoleSuggest.open && consoleSuggest.items.length) {
+                    if (event.key === "ArrowDown") {
+                        event.preventDefault();
+                        consoleMoveSuggest(1);
+                        return;
+                    }
+                    if (event.key === "ArrowUp") {
+                        event.preventDefault();
+                        consoleMoveSuggest(-1);
+                        return;
+                    }
+                    if (event.key === "Enter") {
+                        event.preventDefault();
+                        consoleApplySuggestion(consoleSuggest.active);
+                        return;
+                    }
+                }
+                if (event.key === "Escape" && consoleSuggest.open) {
+                    event.preventDefault();
+                    consoleCloseSuggest();
+                    return;
+                }
+                if (event.key === "ArrowUp" && consoleHistory.length) {
+                    event.preventDefault();
+                    consoleHistoryIndex = Math.max(0, consoleHistoryIndex - 1);
+                    input.value = consoleHistory[consoleHistoryIndex];
+                } else if (event.key === "ArrowDown" && consoleHistory.length) {
+                    event.preventDefault();
+                    consoleHistoryIndex = Math.min(consoleHistory.length, consoleHistoryIndex + 1);
+                    input.value = consoleHistory[consoleHistoryIndex] || "";
+                }
+            });
+            con.addEventListener("click", function () {
+                if (window.matchMedia("(pointer: coarse)").matches) return;
+                if (window.getSelection().toString()) return;
+                input.focus();
+            });
+            ensureConsoleLists().catch(function () {});
+        }
+        function setupConsoleInputOld(level) {
             const allowed = (LEVEL_RANK[level] || 0) >= LEVEL_RANK.admin;
             let form = $("console-form");
             if (!allowed) {
@@ -2462,7 +2603,77 @@ const CONSOLE_SPEC = {
             consoleInitialized = false;
             fetchLogs();
         });
+let lastLogSignature = "";
         async function fetchLogs() {
+            if (logsBusy) return;
+            if (selectedLogDay !== "today" && consoleInitialized) return;
+            logsBusy = true;
+            try {
+                const requestedDay = selectedLogDay;
+                const query =
+                    requestedDay === "today"
+                        ? ""
+                        : "?day=" + encodeURIComponent(requestedDay);
+                const res = await fetch("/api/logs" + query, {
+                    credentials: "same-origin",
+                });
+                if (res.status === 401) {
+                    showLogin();
+                    return;
+                }
+                if (!res.ok) return;
+                const d = await res.json();
+                if (requestedDay !== selectedLogDay) return;
+                updateLogDays(d);
+                const view = $("console-logs");
+                const logs = d.logs || [];
+                const last = logs[logs.length - 1];
+                const signature =
+                    d.day + "|" + logs.length + "|" +
+                    (last ? last.t + ":" + String(last.m || "").length : "");
+                if (consoleInitialized && signature === lastLogSignature) return;
+                lastLogSignature = signature;
+                if (!logs.length) {
+                    view.innerHTML = '<div class="no-logs">Keine Logs für diesen Tag.</div>';
+                    consoleInitialized = selectedLogDay !== "today";
+                    return;
+                }
+                const top = view.scrollTop;
+                const wasAtBottom =
+                    !consoleInitialized ||
+                    view.scrollHeight - view.clientHeight <= top + 30;
+                const mentionCtx = buildMentionContext(d.mentions);
+                if (logRenderCache.size > 5000) logRenderCache.clear();
+                view.innerHTML = logs
+                    .map(function (l) {
+                        const logText = l.m || "";
+                        const key = l.t + "|" + logText;
+                        let html = logRenderCache.get(key);
+                        if (html === undefined) {
+                            const timeStr = new Date(l.t).toLocaleTimeString("de-DE", {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                                second: "2-digit",
+                            });
+                            const cls = /warning|fehler|error|fail|crit/i.test(logText) ? " log-error" : "";
+                            html =
+                                '<div class="log-line' + cls + '"><span class="log-time">' + timeStr + '  >  </span><span class="log-body">' +
+                                renderDiscordMarkdown(logText, mentionCtx) +
+                                "</span></div>";
+                            logRenderCache.set(key, html);
+                        }
+                        return html;
+                    })
+                    .join("");
+                view.scrollTop = wasAtBottom ? view.scrollHeight : top;
+                consoleInitialized = true;
+            } catch (e) {
+                console.error(e);
+            } finally {
+                logsBusy = false;
+            }
+        }
+        async function fetchLogsOld() {
             if (logsBusy) return;
             if (selectedLogDay !== "today" && consoleInitialized) return;
             logsBusy = true;
