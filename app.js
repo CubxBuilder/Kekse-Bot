@@ -4485,6 +4485,82 @@ if (cmd === "oven") {
     }
   });
 }
+export async function wither(client) {
+  const inactivity = 14 * 24 * 60 * 60 * 1000;
+  const interval = 24 * 60 * 60 * 1000;
+  const markActivity = async (userId) => {
+    await withUserLock(userId, async () => {
+      const data = await getEcoData(userId);
+      if (!data?.username) return;
+      const now = Date.now();
+      if (!data.witherLastActivity) {
+        data.witherLastActivity = now;
+        data.witherRecovery = 0;
+        await setEcoData(userId, data);
+        return;
+      }
+      const days = Math.floor((now - data.witherLastActivity) / (24 * 60 * 60 * 1000));
+      const required = Math.max(1, days - 7);
+      data.witherRecovery = (data.witherRecovery || 0) + 1;
+      if (data.witherRecovery >= required) {
+        data.witherLastActivity = now;
+        data.witherRecovery = 0;
+        data.witherLossBase = null;
+        data.witherLossTotal = 0;
+        data.witherNotified = false;
+        data.witherLastPenalty = null;
+      }
+      await setEcoData(userId, data);
+    });
+  };
+  client.on("messageCreate", async (msg) => {
+    if (msg.author.bot || !msg.guild || msg.guild.id !== GUILD_ID) return;
+    await markActivity(msg.author.id).catch(() => {});
+  });
+  client.on("interactionCreate", async (interaction) => {
+    if (!interaction.guild || interaction.guild.id !== GUILD_ID || interaction.user.bot) return;
+    await markActivity(interaction.user.id).catch(() => {});
+  });
+  const applyWither = async () => {
+    const StorageModel = mongoose.model("BotStorage");
+    const accounts = await StorageModel.find({ namespace: "economy", key: /^\d+$/ }).lean();
+    for (const account of accounts) {
+      const userId = account.key;
+      await withUserLock(userId, async () => {
+        const data = await getEcoData(userId);
+        if (!data?.username || data.blocked || (data.balance || 0) <= 0) return;
+        const now = Date.now();
+        if (!data.witherLastActivity) {
+          data.witherLastActivity = now;
+          await setEcoData(userId, data);
+          return;
+        }
+        if (now - data.witherLastActivity < inactivity) return;
+        if (data.witherLastPenalty && now - data.witherLastPenalty < interval) return;
+        if (data.witherLossBase == null) {
+          data.witherLossBase = data.balance;
+          data.witherLossTotal = 0;
+          data.witherNotified = false;
+        }
+        const amount = Math.max(1, Math.ceil(data.balance * 0.01));
+        const loss = Math.min(amount, data.balance);
+        data.balance -= loss;
+        data.witherLossTotal = (data.witherLossTotal || 0) + loss;
+        data.witherLastPenalty = now;
+        await setEcoData(userId, data);
+        await logTransaction(userId, loss, "minus", "Keks-Verfall");
+        if (!data.witherNotified && data.witherLossTotal >= data.witherLossBase * 0.1) {
+          data.witherNotified = true;
+          await setEcoData(userId, data);
+          const user = await client.users.fetch(userId).catch(() => null);
+          if (user) await user.send("10% deiner Kekse sind bereits vergammelt, da du seit längerer Zeit inaktiv bist.").catch(() => {});
+        }
+      }).catch((error) => console.error("Wither-Fehler:", error));
+    }
+  };
+  applyWither().catch(console.error);
+  setInterval(() => applyWither().catch(console.error), interval);
+}
 export async function advent2026(client) {
 const rewards = [
 {type:"cookies",amount:500,text:"500 Kekse"},
@@ -14293,6 +14369,7 @@ client.once("clientReady", async () => {
     await initInviteTracker(client);
     await setupVoiceModToggle(client);
     await handleSystemCommand(client);
+    await wither(client);
     // events
     await advent2026(client);
     startVoiceXpTracker(client);
