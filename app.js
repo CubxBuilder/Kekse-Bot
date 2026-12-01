@@ -1112,6 +1112,13 @@ const SHOP_CATALOG = {
     duration: null,
     price: 500,
   },
+  compliment: {
+    roleId: null,
+    name: "Glückskeks",
+    info: "Ein Keks mit ein paar netten Worten",
+    duration: null,
+    price: 100,
+  },
 };
 function normalizeInventory(raw) {
   const source = raw && typeof raw === "object" ? raw : {};
@@ -1173,6 +1180,44 @@ async function activateInventoryItem(member, type) {
   }
   if (taken === "active") {
     return { ok: false, text: `**${item.name}** ist bereits aktiv.` };
+  }
+  if (type === "compliment") {
+    const compliments = [
+      "Du bist wertvoll, ganz unabhängig davon, was du leistest.",
+      "Es ist schön, dass es dich gibt.",
+      "Du musst nicht anders sein, um liebenswert zu sein.",
+      "Du bist einzigartig, und das ist super!",
+      "Du bist super wie du bist.",
+      "Du kannst stolz auf dich sein, auch wenn nicht alles perfekt läuft.",
+      "Deine Art macht dich zu einem besonderen Menschen.",
+      "Du verdienst es, glücklich zu sein.",
+      "Du bist wichtig, auch wenn du es nicht jeden Tag spürst.",
+      "Du musst nicht perfekt sein, um etwas Besonderes zu sein.",
+      "Dein eigener Weg ist genauso wertvoll wie jeder andere.",
+      "Du bist auf deine eigene Art besonders, und niemand kann das ersetzen.",
+      "Du musst nicht allen gefallen, um gemocht zu werden.",
+      "Du bist mehr, als andere auf den ersten Blick in dir sehen.",
+      "Du bist toll, auch an Tagen, an denen du dich nicht so fühlst.",
+      "Dein Lächeln verschönert anderen den Tag.",
+      "Du bist stärker, als du dir manchmal selbst zutraust.",
+      "Du bist wunderbar, ohne dafür etwas beweisen zu müssen.",
+      "Du bist so wie du bist, weil du bist wie du bist und nicht sein musst, wie man dich gerne hätte.",
+      "Es ist schön, Menschen wie dich kennenzulernen.",
+      "Du bist ein Mensch mit vielen Seiten, und keine davon macht dich weniger wertvoll.",
+      "Du bist auf deine Weise großartig, das muss niemand bestätigen.",
+      "Es ist schön, dich zu kennen, genau so, wie du bist."
+    ];
+    const compliment = compliments[Math.floor(Math.random() * compliments.length)];
+    try {
+      await member.send(compliment);
+      console.log(`<@${userId}> hat ${item.name} eingelöst.`);
+      return { ok: true, text: `**${item.name}** wurde eingelöst. Du hast eine DM erhalten.` };
+    } catch {
+      await updateInventory(userId, function (inv) {
+        inv.items[type] += 1;
+      });
+      return { ok: false, text: "Deine DM konnte nicht gesendet werden. Das Item wurde zurückgegeben." };
+    }
   }
   if (!item.roleId) {
     console.log(`<@${userId}> hat ${item.name} eingelöst.`);
