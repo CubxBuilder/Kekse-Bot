@@ -9218,6 +9218,72 @@ const ACTION_MIN_LEVEL = {
   "add-kekse": 3,
   "remove-kekse": 3,
 };
+const CONSOLE_COMMAND_LEVELS = {
+  mod: {
+    ban: 1,
+    unban: 1,
+    kick: 1,
+    timeout: 1,
+    untimeout: 1,
+    warn: 1,
+    unwarn: 1,
+    warns: 1,
+  },
+  bank: { add: 3, remove: 3, see: 1, block: 1, unblock: 1, get: 2, wage: 3 },
+  rank: { promote: 3, demote: 3 },
+  xp: { add: 3, remove: 3 },
+  srank: { promote: 2, demote: 2, add: 2, remove: 2, kick: 2 },
+  deldata: 2,
+  clear: 1,
+  msg: { send: 1, embed: 1, dm: 3, reply: 1, changelog: 3 },
+  panel: { ticket: 3, rules: 3, verify: 3, daily: 3, dashboard: 3 },
+  counting: { set: 3 },
+  ticket: { block: 1 },
+  alt: { add: 1, remove: 1 },
+  giveaway: { start: 1, reroll: 1 },
+  backup: { list: 3 },
+  sys: { restart: 2, update: 3, stop: 3 },
+};
+function getConsoleCommandLevel(what, action) {
+  const entry = lookupKey(CONSOLE_COMMAND_LEVELS, what);
+  if (entry === undefined) return null;
+  if (typeof entry === "number") return entry;
+  const level = lookupKey(entry, action);
+  return level === undefined ? null : level;
+}
+function canUseConsoleCommand(actor, what, action) {
+  const needed = getConsoleCommandLevel(what, action);
+  return needed !== null && (DASHBOARD_RANKS[actor.level] || 0) >= needed;
+}
+function assertConsolePermission(actor, what, action) {
+  const needed = getConsoleCommandLevel(what, action);
+  if (needed === null) return;
+  if ((DASHBOARD_RANKS[actor.level] || 0) >= needed) return;
+  const levelName =
+    DASHBOARD_LEVEL_NAMES[DASHBOARD_LEVELS[needed - 1]] || "eine höhere Stufe";
+  throw new Error(
+    `Dafür fehlt dir die Berechtigung. Benötigt wird mindestens: ${levelName}.`,
+  );
+}
+function buildConsoleAllowed(actor) {
+  const rank = DASHBOARD_RANKS[actor.level] || 0;
+  const allowed = {};
+  for (const [what, entry] of Object.entries(CONSOLE_COMMAND_LEVELS)) {
+    if (typeof entry === "number") {
+      if (rank >= entry) allowed[what] = true;
+      continue;
+    }
+    const actions = Object.entries(entry)
+      .filter(function ([, level]) {
+        return rank >= level;
+      })
+      .map(function ([action]) {
+        return action;
+      });
+    if (actions.length) allowed[what] = actions;
+  }
+  return allowed;
+}
 function getRankIndex(guild, userId, member) {
   if (guild.ownerId === userId) return 5;
   if (!member) return 0;
@@ -9376,10 +9442,8 @@ app.get("/api/logs", requireDashboardAuth, async function (req, res) {
     const requested = String(req.query.day || "");
     const day = LOG_DAY_PATTERN.test(requested) ? requested : today;
     const entries = await readLogFile(day);
-    const isAdminUser =
-      req.dashboardUser.level === "admin" || req.dashboardUser.level === "super";
     const merged =
-      day === today && isAdminUser
+      day === today
         ? entries
             .concat(getSessionLines(req.dashboardUser))
             .sort(function (a, b) {
@@ -10034,7 +10098,7 @@ async function usersActionHandler(req, res) {
       const neededRank = ACTION_MIN_LEVEL[action];
       if (!neededRank)
         return res.status(400).json({ error: "Unbekannte Aktion" });
-      if ((DASHBOARD_RANKS[level] || 0) < neededRank)
+      if (!req.skipMinLevel && (DASHBOARD_RANKS[level] || 0) < neededRank)
         return res
           .status(403)
           .json({ error: "Dafür fehlt dir die Berechtigung." });
@@ -10217,7 +10281,88 @@ app.post(
 const PM2_APP_NAME = "Kekse-Bot";
 const execFileAsync = util.promisify(execFile);
 const consoleSessions = new Map();
-const CONSOLE_HELP_LINES = [
+const CONSOLE_HELP = [
+  { header: "Moderation" },
+  { key: ["mod", "ban"], text: "`mod ban <user> [grund]` - User bannen (auch per ID, wenn nicht auf dem Server)" },
+  { key: ["mod", "unban"], text: "`mod unban <user> [grund]` - Ban aufheben (auch per Name aus der Bannliste)" },
+  { key: ["mod", "kick"], text: "`mod kick <user> [grund]` - User kicken" },
+  { key: ["mod", "timeout"], text: "`mod timeout <user> <dauer> [grund]` - Timeout setzen (max. 28d)" },
+  { key: ["mod", "untimeout"], text: "`mod untimeout <user> [grund]` - Timeout aufheben" },
+  { key: ["mod", "warn"], text: "`mod warn <user> [grund]` - Verwarnung erteilen" },
+  { key: ["mod", "unwarn"], text: "`mod unwarn <user> [nummer]` - Verwarnung entfernen (ohne Nummer die letzte)" },
+  { key: ["mod", "warns"], text: "`mod warns <user>` - Verwarnungen anzeigen" },
+  { header: "Bank" },
+  { key: ["bank", "add"], text: "`bank add <user> <anzahl>` - Kekse gutschreiben" },
+  { key: ["bank", "remove"], text: "`bank remove <user> <anzahl>` - Kekse abziehen" },
+  { key: ["bank", "see"], text: "`bank see <user>` - Kontodetails anzeigen" },
+  { key: ["bank", "block"], text: "`bank block <user>` - Konto sperren" },
+  { key: ["bank", "unblock"], text: "`bank unblock <user>` - Konto entsperren" },
+  { key: ["bank", "get"], text: "`bank get` - Kekse im Umlauf anzeigen" },
+  { key: ["bank", "wage"], text: "`bank wage` - monatlichen Team-Lohn jetzt auszahlen" },
+  { header: "Ränge und XP" },
+  { key: ["rank", "promote"], text: "`rank promote <user>` - Rang im Rangsystem erhöhen (XP wird auf 0 gesetzt)" },
+  { key: ["rank", "demote"], text: "`rank demote <user>` - Rang im Rangsystem senken" },
+  { key: ["xp", "add"], text: "`xp add <user> <anzahl>` - XP vergeben" },
+  { key: ["xp", "remove"], text: "`xp remove <user> <anzahl>` - XP abziehen" },
+  { key: ["srank", "promote"], text: "`srank promote <user>` - Server-Rang (Clan) erhöhen (`add` geht auch)" },
+  { key: ["srank", "demote"], text: "`srank demote <user>` - Server-Rang senken (`remove` geht auch)" },
+  { key: ["srank", "kick"], text: "`srank kick <user>` - aus Clan und Team entfernen" },
+  { header: "Daten und Systeme" },
+  { key: ["deldata"], text: "`deldata <user>` - alle gespeicherten Daten des Users löschen" },
+  { key: ["counting", "set"], text: "`counting set <zahl>` - nächste Zahl im Counting setzen" },
+  { key: ["ticket", "block"], text: "`ticket block <user> [tage]` - User für Tickets sperren (Standard 7 Tage)" },
+  { key: ["alt", "add"], text: "`alt add <user> <user>` - Zweitaccounts verknüpfen" },
+  { key: ["alt", "remove"], text: "`alt remove <user>` - Zweitaccount-Verknüpfung auflösen" },
+  { header: "Nachrichten" },
+  { key: ["clear"], text: "`clear <kanal> [anzahl] [user ...] [zeit]` - Nachrichten löschen (max. 500, z. B. `clear #chat 50 2h`)" },
+  { key: ["msg", "send"], text: "`msg send <kanal> <text>` - Nachricht senden" },
+  { key: ["msg", "embed"], text: '`msg embed <kanal> "titel" "text" [#farbe]` - Embed senden' },
+  { key: ["msg", "dm"], text: "`msg dm <user> <text>` - Direktnachricht senden" },
+  { key: ["msg", "reply"], text: "`msg reply <kanal> <nachrichten-id> <text>` - auf eine Nachricht antworten" },
+  { key: ["msg", "changelog"], text: '`msg changelog "punkt" "punkt" ...` - Changelog posten (ein Punkt pro Anführungszeichen-Paar)' },
+  { header: "Panels" },
+  { key: ["panel", "ticket"], text: "`panel ticket [kanal]` - Ticket-Panel posten" },
+  { key: ["panel", "rules"], text: "`panel rules [kanal]` - Regelwerk posten" },
+  { key: ["panel", "verify"], text: "`panel verify [kanal]` - Verifizierungs-Panel posten" },
+  { key: ["panel", "dashboard"], text: "`panel dashboard <kanal>` - Dashboard-Anleitung posten" },
+  { key: ["panel", "daily"], text: "`panel daily [kanal] [id] [beschreibung]` - Daily-Panel posten" },
+  { header: "Giveaways" },
+  { key: ["giveaway", "start"], text: '`giveaway start <kanal> <dauer> "preis" ["text"] [winners=n] [roles=rolle,rolle]` - Giveaway starten' },
+  { key: ["giveaway", "reroll"], text: "`giveaway reroll <id> <anzahl>` - neue Gewinner ziehen" },
+  { header: "System" },
+  { key: ["backup", "list"], text: "`backup list` - vorhandene Backups anzeigen" },
+  { key: ["sys", "restart"], text: "`sys restart` - Bot neu starten" },
+  { key: ["sys", "update"], text: "`sys update` - `git pull` und bei Änderungen neu starten" },
+  { key: ["sys", "stop"], text: "`sys stop` - Bot stoppen (danach ist auch das Dashboard weg)" },
+];
+function buildConsoleHelp(actor) {
+  const lines = [
+    "## Befehle",
+    `Deine Stufe: **${DASHBOARD_LEVEL_NAMES[actor.level] || actor.level}**. Es werden nur Befehle angezeigt, die du nutzen darfst.`,
+    "Aufbau: `[was] [aktion] [wer/wo] [weiteres]`. Mit **Tab** bekommst du an User-, Kanal- und Giveaway-Stellen eine Auswahlliste (ohne Buchstaben-Filter). Pfeil hoch/runter blättert durch deine letzten Befehle.",
+    "`<user>` = ID, @Name, Username oder Anzeigename (bei Leerzeichen in Anführungszeichen) | `<kanal>` = ID oder #name | `<dauer>` = z. B. 10m, 2h, 1d | `[...]` = optional",
+  ];
+  let header = null;
+  for (const item of CONSOLE_HELP) {
+    if (item.header) {
+      header = item.header;
+      continue;
+    }
+    if (!canUseConsoleCommand(actor, item.key[0], item.key[1])) continue;
+    if (header) {
+      lines.push(`### ${header}`);
+      header = null;
+    }
+    lines.push(item.text);
+  }
+  lines.push("### Sonstiges");
+  lines.push("`help` - diese Hilfe");
+  lines.push(
+    "Nur in Discord: `!shop_setup`, `!refund`, `!refunds`, `!backups load`, `!remind`",
+  );
+  return lines;
+}
+const CONSOLE_HELP_LINES_OLD = [
   "## Befehle",
   "### Moderation",
   "`mod ban <user> [reason]` | ban user",
@@ -10594,7 +10739,10 @@ function runUserAction(actor, body) {
         return this;
       },
     };
-    usersActionHandler({ dashboardUser: actor, body }, res).catch(reject);
+    usersActionHandler(
+      { dashboardUser: actor, body, skipMinLevel: true },
+      res,
+    ).catch(reject);
   });
 }
 function scheduleProcessCommand(args) {
@@ -10690,9 +10838,6 @@ async function consoleBank(c) {
     return [`Im Umlauf: ${formatNumber(total)} Kekse`];
   }
   if (c.action === "wage") {
-    if (c.actor.level !== "super") {
-      throw new Error("Dieser Befehl ist nur für Admin* verfügbar.");
-    }
     await wage(true);
     console.log(
       `Team-Mitgliedern wurde der monatliche Lohn manuell gutgeschrieben.`,
@@ -11394,7 +11539,12 @@ async function executeConsoleCommand(actor, line) {
   const guild = client.guilds.cache.get(GUILD_ID);
   if (!guild) throw new Error("Server nicht verfügbar.");
   const what = tokens[0].text.toLowerCase();
-  if (what === "help" || what === "?") return CONSOLE_HELP_LINES;
+  if (what === "help" || what === "?") return buildConsoleHelp(actor);
+  assertConsolePermission(
+    actor,
+    what,
+    tokens[1] ? tokens[1].text.toLowerCase() : "",
+  );
   const identity = await getActorIdentity(actor);
   const context = {
     actor,
@@ -11455,7 +11605,6 @@ async function executeConsoleCommand(actor, line) {
 app.get(
   "/api/console/lists",
   requireDashboardAuth,
-  requireDashboardAdmin,
   async function (req, res) {
     try {
       const guild = client.guilds.cache.get(GUILD_ID);
@@ -11513,7 +11662,12 @@ app.get(
       giveaways.sort(function (a, b) {
         return b.time - a.time;
       });
-      res.json({ channels, roles, giveaways });
+      res.json({
+        channels,
+        roles,
+        giveaways,
+        allowed: buildConsoleAllowed(req.dashboardUser),
+      });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
@@ -11522,7 +11676,6 @@ app.get(
 app.post(
   "/api/console/command",
   requireDashboardAuth,
-  requireDashboardAdmin,
   express.json({ limit: "20kb" }),
   async function (req, res) {
     const actor = req.dashboardUser;
