@@ -4307,7 +4307,7 @@ export async function initEconomySystem(client) {
   }
 }
 export async function wage(force = false) {
-  const now = new Date();
+  const now = new Date(new Date().toLocaleString("en-US", { timeZone: "Europe/Berlin" }));
   const aktuellerMonat = now.getMonth();
   const istErzwungen = force === true;
   if (istErzwungen) {
