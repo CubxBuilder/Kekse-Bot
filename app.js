@@ -4453,6 +4453,16 @@ export function initAdminFun(client) {
     if (!msg.content.startsWith("!")) return;
     const args = msg.content.slice(1).split(/\s+/);
     const cmd = args.shift().toLowerCase();
+    if (cmd === 'party') {
+      const out = '';
+      for (i=0;i<9;i++) {
+        out += ' <a:pepehardcoremusic:1467242241377570892>';
+        if (i == 2 || i == 5) {
+          out += "\n"
+        }
+      }
+      await msg.channel.send(out);
+    }
 if (cmd === 'marathon') {
     if (isMarathonRunning) return msg.reply('Du läufst bereits einen Marathon!');
     isMarathonRunning = true;
