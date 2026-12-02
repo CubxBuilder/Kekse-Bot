@@ -4454,7 +4454,7 @@ export function initAdminFun(client) {
     const args = msg.content.slice(1).split(/\s+/);
     const cmd = args.shift().toLowerCase();
     if (cmd === 'party') {
-      const out = '';
+      let out = '';
       for (let i=0;i<9;i++) {
         out += ' <a:pepehardcoremusic:1467242241377570892>';
         if (i == 2 || i == 5) {
