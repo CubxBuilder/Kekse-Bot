@@ -83,19 +83,20 @@ export async function dbSet(namespace, key, value) {
   dirty.set(k, { namespace, key, value: snapshot });
   if (!flushTimer) flushTimer = setTimeout(flush, 500);
 }
-export async function dbGet(namespace, key) {
-  const k = `${namespace}:${key}`;
-  const cached = CACHED_NS.has(namespace);
-  if (cached && cache.has(k)) return structuredClone(cache.get(k));
-  try {
-    const entry = await StorageModel.findOne({ namespace, key }).lean();
-    if (!entry) return null;
-    if (cached) cache.set(k, structuredClone(entry.value));
-    return entry.value;
-  } catch (err) {
-    console.error(`Fehler beim Abrufen (${namespace}:${key}):`, err);
-    return null;
-  }
+export async function dbGet(namespace, key, throwOnError = false) {
+	const k = `${namespace}:${key}`;
+	const cached = CACHED_NS.has(namespace);
+	if (cached && cache.has(k)) return structuredClone(cache.get(k));
+	try {
+		const entry = await StorageModel.findOne({ namespace, key }).lean();
+		if (!entry) return null;
+		if (cached) cache.set(k, structuredClone(entry.value));
+		return entry.value;
+	} catch (err) {
+		console.error(`Fehler beim Abrufen (${namespace}:${key}):`, err);
+		if (throwOnError) throw err;
+		return null;
+	}
 }
 export async function dbDelete(namespace, keys) {
   const list = Array.isArray(keys) ? keys : [keys];
