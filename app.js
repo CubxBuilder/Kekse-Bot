@@ -1150,7 +1150,7 @@ async function readInventory(userId) {
   return normalizeInventory(await dbGet("economy", "inv_" + userId));
 }
 async function getShopExpiration(userId, roleId) {
-  const data = (await dbGet("shop", "expirations")) || {};
+  const data = (await dbGet("shop", "expirations", true)) || {};
   const entry = data[userId + "_" + roleId];
   return entry ? entry.expiresAt : null;
 }
@@ -12039,7 +12039,7 @@ async function checkShopExpirations() {
   const guild = client.guilds.cache.get(GUILD_ID);
   if (!guild) return;
   const now = Date.now();
-  const current = (await dbGet("shop", "expirations")) || {};
+	const current = (await dbGet("shop", "expirations", true)) || {};
   const due = Object.entries(current).filter(function ([key, entry]) {
     return entry.expiresAt <= now;
   });
