@@ -1,28 +1,4 @@
-  import {
-  Client,
-  ModalBuilder,
-  REST,
-  Routes,
-  SlashCommandBuilder,
-  GatewayIntentBits,
-  Partials,
-  ChannelType,
-  PermissionFlagsBits,
-  EmbedBuilder,
-  Events,
-  AuditLogEvent,
-  MessageFlags,
-  MessageType,
-  PermissionsBitField,
-  AttachmentBuilder,
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
-  TextInputBuilder,
-  TextInputStyle,
-  ComponentType,
-  StringSelectMenuBuilder,
-} from "discord.js";
+import {Client,ModalBuilder,REST,Routes,SlashCommandBuilder,GatewayIntentBits,Partials,ChannelType,PermissionFlagsBits,EmbedBuilder,Events,AuditLogEvent,MessageFlags,MessageType,PermissionsBitField,AttachmentBuilder,ActionRowBuilder,ButtonBuilder,ButtonStyle,TextInputBuilder,TextInputStyle,ComponentType,StringSelectMenuBuilder} from "discord.js";
 import https from "https";
 import { execFile } from "child_process";
 import "dotenv/config";
@@ -4552,6 +4528,27 @@ if (cmd === "oven") {
       });
     }
   });
+}
+export function clean(client) {
+	const commands = ["help", "ping", "time", "party", "marathon", "oven", "system", "bank", "daily", "daily_setup", "streak", "steal", "leaderboard", "inventory", "shop_setup", "wage", "coinflip", "ssp", "casino", "top", "highscore", "set_number", "timeout", "untimeout", "kick", "ban", "unban", "warn", "warns", "warn_remove", "member", "clear", "send", "changelog", "embed", "dm", "reply", "setup_dashboardInfo", "setup_verify", "setup_rules", "moveadmin", "ticket_panel", "close", "delete", "block", "giveaway", "backups", "refund", "refunds", "remind", "bugreport"];
+	const escaped = commands
+	.sort((a, b) => b.length - a.length)
+	.map(item => item.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+	const validCommandRegex = new RegExp(`^!(${escaped.join('|')})(?:\\s|$)`, 'i');
+	client.on("messageCreate", async (msg) => {
+		if (msg.author.bot || !msg.guild) return;
+		if (!msg.content.startsWith("!") || /^![!?.\s]*$/.test(msg.content)) return;
+		if (!validCommandRegex.test(msg.content)) {
+			msg.reply("Ungültiger Befehl. (→ `!help`)");
+			setTimeout(() => {
+				if (msg.deletable) {
+					msg.delete().catch(() => {});
+				}
+			}, 60000);
+			return;
+		}
+		return;
+	});
 }
 export async function wither(client) {
   const inactivity = 14 * 24 * 60 * 60 * 1000;
@@ -14447,6 +14444,7 @@ client.once("clientReady", async () => {
     initRefunds(client);
     initInventory(client);
     initGoldenCookie(client);
+	clean(client);
     setInterval(() => wage().catch(console.error), 60 * 1000);
     console.log(`Server-Sync gestartet...`);
     console.log(`Bot online: ${client.user.tag}`);
