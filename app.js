@@ -4539,12 +4539,14 @@ export function clean(client) {
 		if (msg.author.bot || !msg.guild) return;
 		if (!msg.content.startsWith("!") || /^![!?.\s]*$/.test(msg.content)) return;
 		if (!validCommandRegex.test(msg.content)) {
-			msg.reply("Ungültiger Befehl. (→ `!help`)");
-			setTimeout(() => {
-				if (msg.deletable) {
-					msg.delete().catch(() => {});
-				}
-			}, 60000);
+			msg.reply("Ungültiger Befehl. (→ `!help`)").then((reply) => {
+				setTimeout(() => {
+					reply.delete().catch(() => {});
+					if (msg.deletable) {
+						msg.delete().catch(() => {});
+					}
+				}, 15000);
+			});
 			return;
 		}
 		return;
