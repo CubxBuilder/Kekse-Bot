@@ -2270,6 +2270,7 @@ export async function initEconomySystem(client) {
       return msg.reply({ embeds: [embed] });
     }
     if (command === "!daily") {
+	  if (msg.channel.id !== config.channels.bot) return msg.reply(`Du kannst diesen Befehl nur in <#${config.channels.bot}> nutzen.`);
       const result = await claimDaily(msg.member);
       console.log(`Reply ${msg.author.username}: ${result.text}`);
       return msg.reply({
@@ -2289,6 +2290,7 @@ export async function initEconomySystem(client) {
       return msg.reply({ embeds: [buildStreakEmbed(msg.member, streakData)] });
     }
     if (command === "!steal") {
+	  if (msg.channel.id !== config.channels.bot) return msg.reply(`Du kannst diesen Befehl nur in <#${config.channels.bot}> nutzen.`);
       const result = await performSteal(msg.guild, msg.member);
       console.log(`Reply ${msg.author.username}: ${result.text}`);
       return msg.reply({ content: result.text });
