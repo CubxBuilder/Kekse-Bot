@@ -151,10 +151,12 @@ async function runJackpotDraw(channel) {
       break;
     }
   }
-  const winnerData = await getEcoData(winner.userId);
-  winnerData.balance = (winnerData.balance || 0) + totalPool;
-  await logTransaction(winner.userId, totalPool, "plus", "Casino Jackpot");
-  await setEcoData(winner.userId, winnerData);
+  await withUserLock(winner.userId, async function () {
+    const winnerData = await getEcoData(winner.userId);
+    winnerData.balance = (winnerData.balance || 0) + totalPool;
+    await logTransaction(winner.userId, totalPool, "plus", "Casino Jackpot");
+    await setEcoData(winner.userId, winnerData);
+  });
   const chance = ((winner.betAmount / totalPool) * 100).toFixed(1);
   const winEmbed = casinoEmbed({
     title: "Jackpot",
@@ -992,7 +994,7 @@ async function claimDaily(member) {
   ];
   if (gotRole) {
     lines.push(
-      `Du hast die Rolle <@&${config.roles.daily}> erhalten. (500 Tage Streak)`,
+      `Du hast die Rolle <@&${config.roles.daily}> erhalten. (${DAILY_ROLE_STREAK} Tage Streak)`,
     );
   }
   return { ok: true, text: lines.join("\n") };
@@ -1971,12 +1973,15 @@ async function playCrash(userId, betAmount, startBalance, reply) {
     collector.stop("done");
     crashGames.delete(userId);
     const total = cashedAt === null ? 0 : Math.floor(betAmount * cashedAt);
-    const fresh = await getEcoData(userId);
-    if (total > 0) {
-      fresh.balance = (fresh.balance || 0) + total;
-      await logTransaction(userId, total, "plus", "Casino Crash");
-      await setEcoData(userId, fresh);
-    }
+    const fresh = await withUserLock(userId, async function () {
+    	const data = await getEcoData(userId);
+    	if (total > 0) {
+    		data.balance = (data.balance || 0) + total;
+        	await logTransaction(userId, total, "plus", "Casino Crash");
+        	await setEcoData(userId, data);
+   		}
+      return data;
+    });
     const net = total - betAmount;
     console.log(
       `<@${userId}> hat den Crash beendet (${net >= 0 ? "+" : ""}${net} Kekse).`,
@@ -2188,7 +2193,9 @@ async function playBlackjack(userId, betAmount, startBalance, reply) {
         status = "Unentschieden! Du erhältst deinen Einsatz zurück.";
       }
     }
-    const balance = await credit(total);
+    const balance = await withUserLock(userId, function () {
+      return credit(total);
+    });
     console.log(
       `<@${userId}> hat Blackjack gespielt (${total - betAmount >= 0 ? "+" : ""}${total - betAmount} Kekse).`,
     );
@@ -4468,7 +4475,13 @@ if (cmd === 'marathon') {
                     await animMessage.edit(renderFrame(currentStep, true));
                     const data = await getEcoData(msg.author.id);
                     data.balance += 10;
-                    await setEcoData(msg.author.id, data);
+					if (!data.username || data.blocked) {
+                        await msg.reply('Du benötigst ein aktives Bankkonto.');
+                        isMarathonRunning = false;
+                        return;
+                    }
+                    data.balance = (data.balance || 0) + 10;
+					await setEcoData(msg.author.id, data);
                     await logTransaction(msg.author.id, 10, "plus", `AdminFun (Marathon)`);
                     await msg.reply('Du hast 10 Kekse gefunden!');
                     isMarathonRunning = false;
@@ -4530,7 +4543,7 @@ if (cmd === "oven") {
   });
 }
 export function clean(client) {
-	const commands = ["help", "ping", "time", "party", "marathon", "oven", "system", "bank", "daily", "daily_setup", "streak", "steal", "leaderboard", "inventory", "shop_setup", "wage", "coinflip", "ssp", "casino", "top", "highscore", "set_number", "timeout", "untimeout", "kick", "ban", "unban", "warn", "warns", "warn_remove", "member", "clear", "send", "changelog", "embed", "dm", "reply", "setup_dashboardInfo", "setup_verify", "setup_rules", "moveadmin", "ticket_panel", "close", "delete", "block", "giveaway", "backups", "refund", "refunds", "remind", "bugreport"];
+	const commands = ["help", "ping", "time", "party", "marathon", "oven", "system", "bank", "daily", "daily_setup", "streak", "steal", "leaderboard", "inventory", "shop_setup", "wage", "coinflip", "ssp", "casino", "top", "highscore", "set_number", "timeout", "untimeout", "kick", "ban", "unban", "warn", "warns", "warn_remove", "member", "clear", "send", "changelog", "embed", "dm", "reply", "setup_dashboardInfo", "setup_verify", "setup_rules", "moveadmin", "ticket_panel", "close", "delete", "block", "giveaway", "backups", "refund", "refunds", "remind", "bugreport", "setup_advent2026"];
 	const escaped = commands
 	.sort((a, b) => b.length - a.length)
 	.map(item => item.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
@@ -4682,14 +4695,20 @@ if(panelMessage) await panelMessage.edit(buildPanel(getDay())).catch(()=>{});
 }
 const messageHandler=async msg=>{
 if(msg.author.bot||!msg.guild||msg.content.trim()!=="!setup_advent2026")return;
+if(msg.author.id!==config.users.sysadmin)return;
 const existing=await dbGet("economy",panelKey);
 if(existing)return msg.reply("Das Adventskalender-Panel wurde bereits erstellt.");
 const panel=await msg.channel.send(buildPanel(getDay()));
 await dbSet("economy",panelKey,{channelId:msg.channel.id,messageId:panel.id});
 await msg.reply("Das Adventskalender-Panel wurde erstellt und gespeichert.");
 };
-const buttonHandler=async interaction=>{
+async function buttonHandler(interaction){
 if(!interaction.isButton()||interaction.customId!=="advent2026_claim")return;
+return withUserLock(interaction.user.id,function(){
+return claimAdvent(interaction);
+});
+}
+async function claimAdvent(interaction){
 const today=getDay();
 const panelInfo=await dbGet("economy",panelKey);
 if(panelInfo&&interaction.message.id===panelInfo.messageId){
@@ -10481,6 +10500,7 @@ function buildConsoleHelp(actor) {
       header = item.header;
       continue;
     }
+    if (!canUseConsoleCommand(actor, item.key[0], item.key[1])) continue;
     if (header) {
       lines.push(`### ${header}`);
       header = null;
@@ -10980,6 +11000,9 @@ async function consoleClear(c) {
     throw new Error("Nutzung: clear <kanal> [anzahl] [user ...] [zeit]");
   }
   const channel = resolveConsoleChannel(c.guild, c.tokens[1].text);
+  if (channel.id === config.channels.logs && c.actor.level !== "super") {
+    throw new Error("Der Log-Kanal kann nur von Admin* geleert werden.");
+  }
   if (!channel.messages) {
     throw new Error("In diesem Kanal können keine Nachrichten gelöscht werden.");
   }
@@ -12092,9 +12115,8 @@ async function purgeUserData(userId, options) {
     });
   }
   const names = await collectUserNames(userId, member);
-  const parts = [];
-  if (await deleteStorageKeys("economy", [userId, "tx_" + userId]))  
-  if (await deleteStorageKeys("economy", [userId, "tx_" + userId, "inv_" + userId])) parts.push("Konto und Transaktionen");
+  const parts = []; 
+  if (await deleteStorageKeys("economy", [userId, "tx_" + userId, "inv_" + userId, "advent2026_" + userId])) parts.push("Konto und Transaktionen");
   if (await deleteStorageKeys("xp", [userId])) parts.push("XP und Rang");
   if (await purgeInviteData(userId)) parts.push("Einladungsdaten");
   if (await purgeCountingData(userId, guild)) parts.push("Counting-Stand");
