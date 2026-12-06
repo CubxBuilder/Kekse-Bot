@@ -1574,6 +1574,7 @@ function refreshTradeMessage(session, text) {
     })
     .catch(function () {});
 }
+const TRADE_CLEANUP_MS = 15 * 1000;
 function releaseTrade(session) {
   session.closed = true;
   if (tradeSessions.get(session.a.id) === session) {
@@ -1582,6 +1583,10 @@ function releaseTrade(session) {
   if (tradeSessions.get(session.b.id) === session) {
     tradeSessions.delete(session.b.id);
   }
+  setTimeout(function () {
+    if (session.message) session.message.delete().catch(function () {});
+    if (session.command) session.command.delete().catch(function () {});
+  }, TRADE_CLEANUP_MS);
 }
 async function closeTrade(session, text) {
   if (session.closed) return;
@@ -1683,6 +1688,33 @@ async function executeTrade(session) {
     };
   }
 }
+async function sendTradeReceipt(side, other, balance) {
+  const embed = new EmbedBuilder()
+    .setColor(0xffffff)
+    .setTitle(":handshake: Trade-Quittung")
+    .setDescription(`Dein Trade mit **${other.name}** wurde abgeschlossen.`)
+    .addFields(
+      {
+        name: "Du hast gegeben",
+        value: describeTradeSide(side, "Nichts"),
+        inline: true,
+      },
+      {
+        name: "Du hast erhalten",
+        value: describeTradeSide(other, "Nichts"),
+        inline: true,
+      },
+      {
+        name: "Neuer Kontostand",
+        value: `${formatNumber(balance)} Kekse`,
+      },
+    )
+    .setFooter({ text: "Kekse Bot | Trade System" })
+    .setTimestamp();
+  await side.user.send({ embeds: [embed] }).catch(function () {
+    console.log(`Konnte keine DM an <@${side.id}> senden.`);
+  });
+}
 async function finishTrade(session) {
   const ids = [session.a.id, session.b.id].sort();
   let result;
@@ -1719,6 +1751,10 @@ async function finishTrade(session) {
     "Trade abgeschlossen",
     `**Teilnehmer:** <@${session.a.id}> und <@${session.b.id}>\n**<@${session.a.id}> gibt:** ${textA}\n**<@${session.b.id}> gibt:** ${textB}`,
   );
+  const ecoA = await getEcoData(session.a.id);
+  const ecoB = await getEcoData(session.b.id);
+  await sendTradeReceipt(session.a, session.b, ecoA.balance || 0);
+  await sendTradeReceipt(session.b, session.a, ecoB.balance || 0);
 }
 async function askTradeKekse(session, side, interaction) {
   const modalId = `trade_kekse_${interaction.id}`;
@@ -1814,7 +1850,11 @@ async function askTradeItem(session, side, interaction) {
       return null;
     });
   if (!response) return;
-  const picked = await response
+  const message = await interaction.fetchReply().catch(function () {
+    return null;
+  });
+  if (!message) return;
+  const picked = await message
     .awaitMessageComponent({
       componentType: ComponentType.StringSelect,
       time: 60000,
@@ -2010,6 +2050,7 @@ function initTrade(client) {
       a: createTradeSide(msg.member),
       b: createTradeSide(target),
       message: null,
+      command: msg,
       queue: Promise.resolve(),
       closed: false,
       executing: false,
