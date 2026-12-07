@@ -352,31 +352,6 @@ async function kekseLog({ footer, action, user, details, title, description, con
 function kekseLogFor(footer) {
   return (action, user, details) => kekseLog({ footer, action, user, details });
 }
-async function kekseLog({ footer, action, user, details, title, description, content, files }) {
-  const logChannel = client.channels.cache.get(config.channels.logs);
-  if (!logChannel) return;
-  const embed = new EmbedBuilder().setColor("#ffffff").setTimestamp();
-  if (user)
-    embed.setAuthor({
-      name: user.username,
-      iconURL: user.displayAvatarURL({ size: 512 }),
-    });
-  if (title) embed.setTitle(title);
-  const text =
-    description ??
-    [action ? `**Aktion:** \`${action}\`` : null, details]
-      .filter(Boolean)
-      .join("\n");
-  if (text) embed.setDescription(text);
-  if (footer) embed.setFooter({ text: `Kekse Bot | ${footer}` });
-  const hasEmbed = text || title || user || footer;
-  await logChannel
-    .send({ content, embeds: hasEmbed ? [embed] : [], files })
-    .catch(() => {});
-}
-function kekseLogFor(footer) {
-  return (action, user, details) => kekseLog({ footer, action, user, details });
-}
 const LOG_DIR = path.join(__dirname, "logs");
 fs.mkdirSync(LOG_DIR, { recursive: true });
 let logStream = null;
