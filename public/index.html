@@ -395,6 +395,16 @@
             font-size: 0.75rem;
             cursor: pointer;
         }
+		.log-tabs {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px;
+        }
+        .log-toggle-btn.active,
+        .log-toggle-btn.active:hover {
+            background: #3a3a4a;
+            color: white;
+        }
         .log-toggle-btn:hover {
             background: #2a2a35;
             color: white;
@@ -1363,7 +1373,7 @@
                                     <th style="padding: 8px">XP</th>
                                     <th style="padding: 8px">Kontostand</th>
                                     <th style="padding: 8px">Status</th>
-                                    <th style="padding: 8px">Konto-Logs</th>
+                                    <th style="padding: 8px">Logs</th>
                                     <th style="padding: 8px">Aktionen</th>
                                 </tr>
                             </thead>
@@ -1489,7 +1499,7 @@
             "add-kekse": 2,
             "remove-kekse": 2,
         };
-        let openedLogUsers = new Set();
+        let openedLogUsers = new Map();
         const $ = (id) => document.getElementById(id);
         const set = (id, v) => {
             const el = $(id);
@@ -1509,6 +1519,9 @@
         const fmtPing = (ms) => (ms == null || ms < 0 ? "—" : `${ms}ms`);
         let rawTicketsCache = [];
         let rawTxLogsCache = {};
+        let rawInvLogsCache = {};
+        let rawXpLogsCache = {};
+        let rawInventoriesCache = {};
         let rawUsersCache = [];
         const chart = new Chart($("ping-chart"), {
             type: "line",
@@ -2471,6 +2484,9 @@ function setupConsoleInput(level) {
                 if (d.userDatabase) {
                     rawUsersCache = d.userDatabase;
                     rawTxLogsCache = d.transactionLogs || {};
+                    rawInvLogsCache = d.inventoryLogs || {};
+                    rawXpLogsCache = d.xpLogs || {};
+                    rawInventoriesCache = d.inventories || {};
                     processAndRenderAccounts();
                     if (openUserId) renderUserModal();
                 }
@@ -2592,7 +2608,131 @@ let lastLogSignature = "";
         }
         const badge = (t, c) =>
             `<span class="badge" style="color:${c}">${t}</span>`;
+        const INVENTORY_NAMES = {
+            giveaway: "Double Chance Giveaway",
+            puffer: "Counting Puffer",
+            xp30: "Counting XP Booster (30 Min)",
+            xp60: "Counting XP Booster (60 Min)",
+            vip: "VIP-Rolle (7d)",
+            charred: "Verkohlter Keks",
+            compliment: "Glückskeks",
+            christmasCookie: "Weihnachts-Keks 2026",
+        };
+        function inventoryName(type) {
+            return INVENTORY_NAMES[type] || type;
+        }
+        function logColor(type) {
+            if (type === "plus") return "#4ade80";
+            if (type === "minus") return "#f87171";
+            if (type === "rank") return "#fbbf24";
+            return "#888888";
+        }
+        function emptyLog(text) {
+            return `<div style="color:var(--text-muted); font-size:0.75rem;">${escapeHTML(text)}</div>`;
+        }
+        function logRowHtml(color, head, text, timestamp) {
+            return `<div style="font-size:0.75rem; border-bottom:1px solid #1a1a1a; padding:2px 0; white-space:nowrap;">
+                <span style="color:${color}; font-weight:bold;">${escapeHTML(head)}</span>
+                <span style="color:var(--text-secondary); margin-left:5px;">${escapeHTML(text)}</span>
+                <span style="color:var(--text-muted); float:right; margin-left:10px;">${new Date(timestamp).toLocaleString("de-DE")}</span>
+            </div>`;
+        }
+        function renderBankLog(userId) {
+            const logs = rawTxLogsCache[userId] || [];
+            if (!logs.length) return emptyLog("Keine Transaktionen");
+            return logs
+                .map(function (l) {
+                    const prefix = l.type === "plus" ? "+" : l.type === "minus" ? "-" : "";
+                    return logRowHtml(logColor(l.type), prefix + l.amount, l.description, l.timestamp);
+                })
+                .join("");
+        }
+        function renderInventoryLog(userId) {
+            const logs = rawInvLogsCache[userId] || [];
+            if (!logs.length) return emptyLog("Keine Inventar-Änderungen");
+            return logs
+                .map(function (l) {
+                    const prefix = l.type === "plus" ? "+" : "-";
+                    return logRowHtml(logColor(l.type), `${prefix}${l.amount}x ${l.item}`, l.description, l.timestamp);
+                })
+                .join("");
+        }
+        function renderXpLog(userId) {
+            const logs = rawXpLogsCache[userId] || [];
+            if (!logs.length) return emptyLog("Keine XP- oder Rang-Änderungen");
+            return logs
+                .map(function (l) {
+                    if (l.type === "rank") {
+                        return logRowHtml(logColor("rank"), "Rang", l.description, l.timestamp);
+                    }
+                    const prefix = l.type === "plus" ? "+" : "-";
+                    const state = l.rank ? ` (${l.rank}, ${l.xp} XP)` : "";
+                    return logRowHtml(logColor(l.type), `${prefix}${l.amount} XP`, l.description + state, l.timestamp);
+                })
+                .join("");
+        }
+        const LOG_KINDS = [
+            { id: "bank", label: "Bank", render: renderBankLog },
+            { id: "inv", label: "Inventar", render: renderInventoryLog },
+            { id: "xp", label: "XP/Rang", render: renderXpLog },
+        ];
+        function renderInventoryBox(u) {
+            const inv = rawInventoriesCache[u.userId];
+            const owned = Object.entries((inv && inv.items) || {})
+                .filter(function (entry) {
+                    return entry[1] > 0;
+                })
+                .map(function (entry) {
+                    return `<div>${escapeHTML(inventoryName(entry[0]))}<b>${entry[1]}x</b></div>`;
+                });
+            const active = (u.activeItems || []).map(function (item) {
+                const until = item.expiresAt ? "bis " + fmtTs(item.expiresAt) : "aktiv";
+                return `<div>${escapeHTML(item.name)}<b>${escapeHTML(until)}</b></div>`;
+            });
+            if (inv && inv.charredActive) {
+                active.push(`<div>Verkohlter Keks<b>aktiv (schützt vor !steal)</b></div>`);
+            }
+            return `<div class="act-group"><h4>Inventar</h4>${owned.length ? `<div class="info-grid">${owned.join("")}</div>` : emptyLog("Das Inventar ist leer.")}</div>
+                <div class="act-group"><h4>Aktivierte Items</h4>${active.length ? `<div class="info-grid">${active.join("")}</div>` : emptyLog("Keine aktiven Items.")}</div>`;
+        }
         function userRowHtml(u) {
+            const openKind = openedLogUsers.get(u.userId) || "";
+            const activeKind = LOG_KINDS.find(function (k) {
+                return k.id === openKind;
+            });
+            const logHtml = activeKind ? activeKind.render(u.userId) : "";
+            const tabs = LOG_KINDS.map(function (k) {
+                return `<button class="log-toggle-btn ${k.id === openKind ? "active" : ""}" onclick="toggleUserLogs('${u.userId}', '${k.id}')">${k.label}</button>`;
+            }).join("");
+            const b = [];
+            b.push(
+                !u.hasAccount
+                    ? badge("Kein Konto", "#888")
+                    : u.accountActive
+                        ? badge("Konto aktiv", "#4ade80")
+                        : badge("Konto gesperrt", "#f87171"),
+            );
+            if (!u.inGuild) b.push(badge("Nicht auf Server", "#888"));
+            if (u.banned) b.push(badge("Gebannt", "#f87171"));
+            if (u.timeoutUntil && u.timeoutUntil > Date.now())
+                b.push(badge("Timeout", "#fbbf24"));
+            if (u.warns.length)
+                b.push(badge(`${u.warns.length} Warn(s)`, "#fbbf24"));
+            return `
+                <td data-label="Nutzer" style="padding:8px;"><strong>${escapeHTML(u.displayName)}</strong><br><span style="font-size:0.72rem; color:var(--text-secondary);">@${escapeHTML(u.username)}</span><br><span style="font-size:0.68rem; color:var(--text-muted);">${u.userId}</span></td>
+                <td data-label="Minecraft" style="padding:8px;">${escapeHTML(u.mcUsername || "—")}</td>
+                <td data-label="Server-Rang" style="padding:8px;">${escapeHTML(u.rank)}</td>
+                <td data-label="Rang-System" style="padding:8px;">${escapeHTML(u.tierName)}</td>
+                <td data-label="XP" style="padding:8px;">${u.xp}/${u.xpNeeded}</td>
+                <td data-label="Kontostand" style="padding:8px; color:#4ade80; font-weight:bold;">${u.hasAccount ? u.balance + " Kekse" : "—"}</td>
+                <td data-label="Status" style="padding:8px;">${b.join("")}</td>
+                <td data-label="Logs" style="padding:8px;">
+                    <div class="log-tabs">${tabs}</div>
+                    <div id="logs-container-${u.userId}" class="tx-container ${openKind ? "open" : ""}" style="margin-top:5px;">${logHtml}</div>
+                </td>
+                <td data-label="Aktionen" style="padding:8px;"><button class="act-btn" onclick="openUserModal('${u.userId}')">Verwalten</button></td>`;
+        }
+        function userRowHtmlOld(u) {
             const logs = (rawTxLogsCache[u.userId] || []);
             const isOpen = openedLogUsers.has(u.userId);
             const logHtml = logs.length
@@ -2730,7 +2870,7 @@ let lastLogSignature = "";
         function renderUserModal() {
             const u = rawUsersCache.find((x) => x.userId === openUserId);
             if (!u) return;
-            const sig = JSON.stringify(u) + authLevel;
+            const sig = JSON.stringify(u) + JSON.stringify(rawInventoriesCache[u.userId] || null) + authLevel;
             if (sig === modalSig) return;
             modalSig = sig;
             const btn = (a, label, cls = "") =>
@@ -2777,6 +2917,7 @@ let lastLogSignature = "";
 					<div class="modal-head"><h3 style="border:none; padding:0;">${escapeHTML(u.displayName)} <span style="color:var(--text-muted);">@${escapeHTML(u.username)}</span></h3><button class="act-btn" onclick="closeUserModal()">✕</button></div>
 					${authLevel ? "" : `<div style="color:#fbbf24; font-size:.78rem;">Kein gültiger Token – nur Ansicht.</div>`}
 					<div class="info-grid">${info}</div>
+					${renderInventoryBox(u)}
 					<div class="act-group"><h4>Warnungen</h4>${warns}</div>
 					<div class="act-group"><h4>Server-Rang</h4><div class="act-row">${btn("promote-user", "Promote User")}${btn("demote-user", "Demote User")}${btn("clan-kick", "Clan Kick", "danger")}</div></div>
 					<div class="act-group"><h4>Rang-System &amp; XP (Admin*)</h4><div class="act-row">${btn("promote-rang", "Promote Rang")}${btn("demote-rang", "Demote Rang")}${btn("add-xp", "+ XP")}${btn("remove-xp", "− XP")}</div></div>
@@ -2988,7 +3129,14 @@ let lastLogSignature = "";
         $("accounts-toggle").addEventListener("click", function () {
             $("accounts-database").classList.toggle("collapsed");
         });
-        window.toggleUserLogs = (userId, btn) => {
+        function toggleUserLogs(userId, kind) {
+            if (openedLogUsers.get(userId) === kind) openedLogUsers.delete(userId);
+            else openedLogUsers.set(userId, kind);
+            processAndRenderAccounts();
+            const box = document.getElementById(`logs-container-${userId}`);
+            if (box) box.scrollTop = 0;
+        }
+        window.toggleUserLogsOld = (userId, btn) => {
             const container = document.getElementById(`logs-container-${userId}`);
             if (container) {
                 container.classList.toggle("open");
