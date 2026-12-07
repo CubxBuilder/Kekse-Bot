@@ -4967,18 +4967,18 @@ export async function initEconomySystem(client) {
           blocked: userData.blocked === true,
           claimedDailies: userData.claimedDailies || {},
         };
-        await setEcoData(interaction.user.id, accountData);
-        const member = await interaction.guild.members
-          .fetch(interaction.user.id)
-          .catch(() => null);
-        if (member) {
-          await member.roles.add(config.roles.economy).catch(() => {});
-        }
-        console.log(`<@${interaction.user.id}> hat ein Konto erstellt.`);
-        await interaction.reply({
-          content: `Dein Konto wurde erfolgreich angelegt!\n**Minecraft-Name:** ${mcUsername}\n**Startguthaben:** 100 Kekse\nDu hast nun Zugriff auf dein Konto mit \`!bank\`.`,
-          flags: MessageFlags.Ephemeral,
-        });
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+		await setEcoData(interaction.user.id, accountData);
+		const member = await interaction.guild.members
+  		.fetch(interaction.user.id)
+  		.catch(() => null);
+		if (member) {
+  		await member.roles.add(config.roles.economy).catch(() => {});
+		}
+		console.log(`<@${interaction.user.id}> hat ein Konto erstellt.`);
+		await interaction.editReply({
+  		content: `Dein Konto wurde erfolgreich angelegt!\n**Minecraft-Name:** ${mcUsername}\n**Startguthaben:** 100 Kekse\nDu hast nun Zugriff auf dein Konto mit \`!bank\`.`,
+		});
       }
     }
   }
