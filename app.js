@@ -276,26 +276,14 @@ export async function archiveTicket(
     console.log(
       `"${name}" archiviert. Ersteller: ${creator?.id ? `<@${creator.id}>` : "Unbekannt"} Nachrichten: ${messages.length}`,
     );
-    const sendKekseLog = async (ticketName, ticketMessages) => {
-      const logChannel = client.channels.cache.get(config.channels.logs);
-      if (!logChannel) return;
-      const ticketUrl = `https://kekse-bot.de/#ticket-${ticketIdNum}`;
-      const logEmbed = new EmbedBuilder()
-        .setColor("#ffffff")
-        .setAuthor({
-          name: closedBy?.username ?? "System",
-          iconURL:
-            closedBy?.displayAvatarURL({ size: 512 }) ||
-            client.user.displayAvatarURL(),
-        })
-        .setDescription(
-          `**Kanal:** \`${ticketName}\` archiviert\n**Erstellt von:** ${creator?.username ?? "Unbekannt"}\n**Nachrichten:** ${ticketMessages.length}\n\n**Transcript:** [**${ticketName}**](${ticketUrl})`,
-        )
-        .setFooter({ text: "Kekse Bot | Ticket System" })
-        .setTimestamp();
-      await logChannel.send({ embeds: [logEmbed] }).catch(() => {});
-    };
-    await sendKekseLog(name, messages);
+    await kekseLog({
+      footer: "Ticket System",
+      user: closedBy || {
+        username: "System",
+        displayAvatarURL: () => client.user.displayAvatarURL(),
+      },
+      description: `**Kanal:** \`${name}\` archiviert\n**Erstellt von:** ${creator?.username ?? "Unbekannt"}\n**Nachrichten:** ${messages.length}\n\n**Transcript:** [**${name}**](https://kekse-bot.de/#ticket-${ticketIdNum})`,
+    });
     setTimeout(async () => {
       await channel.delete().catch(() => {});
     }, 2000);
@@ -338,6 +326,28 @@ function parseTimeframe(tf) {
     default:
       return 0;
   }
+}
+async function kekseLog({ footer, action, user, details, title, description, content, files }) {
+  const logChannel = client.channels.cache.get(config.channels.logs);
+  if (!logChannel) return;
+  const embed = new EmbedBuilder().setColor("#ffffff").setTimestamp();
+  if (user)
+    embed.setAuthor({
+      name: user.username,
+      iconURL: user.displayAvatarURL({ size: 512 }),
+    });
+  if (title) embed.setTitle(title);
+  const text =
+    description ??
+    [action ? `**Aktion:** \`${action}\`` : null, details]
+      .filter(Boolean)
+      .join("\n");
+  if (text) embed.setDescription(text);
+  if (footer) embed.setFooter({ text: `Kekse Bot | ${footer}` });
+  await logChannel.send({ content, embeds: [embed], files }).catch(() => {});
+}
+function kekseLogFor(footer) {
+  return (action, user, details) => kekseLog({ footer, action, user, details });
 }
 const LOG_DIR = path.join(__dirname, "logs");
 fs.mkdirSync(LOG_DIR, { recursive: true });
@@ -570,20 +580,12 @@ async function sendPurchaseReceipt(user, itemName, price, balance) {
   await user.send({ embeds: [embed] }).catch(() => {
     console.log(`Konnte keine DM an <@${user.id}> senden.`);
   });
-  const logChannel = client.channels.cache.get(config.channels.logs);
-  if (!logChannel) return;
-  const logEmbed = new EmbedBuilder()
-    .setColor("#ffffff")
-    .setAuthor({
-      name: user.username,
-      iconURL: user.displayAvatarURL({ size: 512 }),
-    })
-    .setDescription(
-      `**Aktion:** \`Shop Kauf\`\n**Item:** ${itemName}\n**Preis:** ${formatNumber(price)} Kekse\n**Neuer Kontostand:** ${formatNumber(balance)} Kekse`,
-    )
-    .setFooter({ text: "Kekse Bot | Shop System" })
-    .setTimestamp();
-  await logChannel.send({ embeds: [logEmbed] }).catch(() => {});
+  await kekseLog({
+    footer: "Shop System",
+    action: "Shop Kauf",
+    user,
+    details: `**Item:** ${itemName}\n**Preis:** ${formatNumber(price)} Kekse\n**Neuer Kontostand:** ${formatNumber(balance)} Kekse`,
+  });
 }
 async function handleXpModal(interaction, client) {
   try {
@@ -5774,20 +5776,7 @@ export function initAuditLogs(client) {
   });
 }
 export async function clear(client) {
-  const sendKekseLog = async (action, user, details) => {
-    const logChannel = client.channels.cache.get(config.channels.logs);
-    if (!logChannel) return;
-    const logEmbed = new EmbedBuilder()
-      .setColor("#ffffff")
-      .setAuthor({
-        name: user.username,
-        iconURL: user.displayAvatarURL({ size: 512 }),
-      })
-      .setDescription(`**Aktion:** \`${action}\`\n${details}`)
-      .setFooter({ text: "Kekse Bot | Moderation System" })
-      .setTimestamp();
-    await logChannel.send({ embeds: [logEmbed] }).catch(() => {});
-  };
+  const sendKekseLog = kekseLogFor("Moderation System");
   client.on("messageCreate", async (message) => {
     if (!message.content.startsWith("!clear") || message.author.bot) return;
     if (!message.member.roles.cache.has(config.roles.team)) {
@@ -5940,26 +5929,15 @@ export function initModeration(client) {
       return null;
     };
     const sendModLog = async (action, target, reason, extra = null) => {
-      const logChannel = await client.channels
-        .fetch(config.channels.logs)
-        .catch(() => null);
-      if (!logChannel) return;
-      const kekseEmbed = new EmbedBuilder()
-        .setColor("#ffffff")
-        .setAuthor({
-          name: msg.author.username,
-          iconURL: msg.author.displayAvatarURL({ size: 512 }),
-        })
-        .setTitle(`Mod-Aktion: ${action}`)
-        .setDescription(
-          `**Target:** ${target.tag || target.id} (\`${target.id}\`)\n**Grund:** ${reason}${extra ? `\n**Info:** ${extra}` : ""}`,
-        )
-        .setFooter({ text: "Kekse Bot | Moderation System" })
-        .setTimestamp();
       console.log(
         `Aktion: ${action}, Von: <@${msg.author.id}>, User: <@${target.id}>, Grund: ${reason}${extra ? `Info: ${extra}` : ""}`,
       );
-      await logChannel.send({ embeds: [kekseEmbed] }).catch(() => {});
+      await kekseLog({
+        footer: "Moderation System",
+        user: msg.author,
+        title: `Mod-Aktion: ${action}`,
+        description: `**Target:** ${target.tag || target.id} (\`${target.id}\`)\n**Grund:** ${reason}${extra ? `\n**Info:** ${extra}` : ""}`,
+      });
     };
     if (cmd === "timeout") {
       const user = await getUser(args[0]);
@@ -6151,20 +6129,7 @@ export function initModeration(client) {
   });
 }
 export function initVerification(client) {
-  const sendKekseLog = async (action, user, details) => {
-    const logChannel = client.channels.cache.get(config.channels.logs);
-    if (!logChannel) return;
-    const logEmbed = new EmbedBuilder()
-      .setColor("#ffffff")
-      .setAuthor({
-        name: user.username,
-        iconURL: user.displayAvatarURL({ size: 512 }),
-      })
-      .setDescription(`**Aktion:** \`${action}\`\n${details}`)
-      .setFooter({ text: "Kekse Bot | Verification System" })
-      .setTimestamp();
-    await logChannel.send({ embeds: [logEmbed] }).catch(() => {});
-  };
+  const sendKekseLog = kekseLogFor("Verification System");
   client.on("guildMemberAdd", async (member) => {
     await member.roles.add(config.roles.unverified).catch(() => {});
   });
@@ -6433,20 +6398,7 @@ function getMilestoneReward(score) {
   return null;
 }
 export async function initCounting(client) {
-  const sendKekseLog = async (action, user, details) => {
-    const logChannel = client.channels.cache.get(config.channels.logs);
-    if (!logChannel) return;
-    const logEmbed = new EmbedBuilder()
-      .setColor("#ffffff")
-      .setAuthor({
-        name: user.username,
-        iconURL: user.displayAvatarURL({ size: 512 }),
-      })
-      .setDescription(`**Aktion:** \`${action}\`\n${details}`)
-      .setFooter({ text: "Kekse Bot | Counting System" })
-      .setTimestamp();
-    await logChannel.send({ embeds: [logEmbed] }).catch(() => {});
-  };
+  const sendKekseLog = kekseLogFor("Counting System");
   async function checkMilestone(userId, channel, previousScore) {
     const score = countingData.scoreboard[userId];
     countingData.milestonesClaimed = countingData.milestonesClaimed || {};
@@ -6880,20 +6832,7 @@ function updateActiveGiveaways(mutator) {
   return run;
 }
 export async function initGiveaway(client) {
-  async function sendKekseLog(action, user, details) {
-    const logChannel = client.channels.cache.get(config.channels.logs);
-    if (!logChannel) return;
-    const logEmbed = new EmbedBuilder()
-      .setColor("#ffffff")
-      .setAuthor({
-        name: user.username,
-        iconURL: user.displayAvatarURL({ size: 512 }),
-      })
-      .setDescription(`**Aktion:** \`${action}\`\n${details}`)
-      .setFooter({ text: "Kekse Bot | Giveaway System" })
-      .setTimestamp();
-    await logChannel.send({ embeds: [logEmbed] }).catch(function () {});
-  }
+  const sendKekseLog = kekseLogFor("Giveaway System");
   async function checkGiveaways() {
     const peek = (await getGivData("activeGiveaways")) || {};
     const now = Date.now();
@@ -7364,23 +7303,13 @@ export function registerMessageCommands(client) {
         ?.map((a) => a.replace(/"/g, "")) || [];
     const cmd = args.shift().toLowerCase();
     const deleteCmd = () => msg.delete().catch(() => {});
-    const sendKekseLog = async (commandName, target, content) => {
-      const logChannel = client.channels.cache.get(config.channels.logs);
-      if (logChannel) {
-        const kekseEmbed = new EmbedBuilder()
-          .setColor("#ffffff")
-          .setAuthor({
-            name: msg.author.username,
-            iconURL: msg.author.displayAvatarURL({ size: 512 }),
-          })
-          .setDescription(
-            `**Aktion:** \`!${commandName}\`\n**Ziel:** ${target}\n**Inhalt:**\n\`\`\`${content || "Kein Inhalt"}\`\`\``,
-          )
-          .setFooter({ text: "Kekse Bot | Message System" })
-          .setTimestamp();
-        await logChannel.send({ embeds: [kekseEmbed] });
-      }
-    };
+    const sendKekseLog = (commandName, target, content) =>
+      kekseLog({
+        footer: "Message System",
+        action: `!${commandName}`,
+        user: msg.author,
+        details: `**Ziel:** ${target}\n**Inhalt:**\n\`\`\`${content || "Kein Inhalt"}\`\`\``,
+      });
     if (cmd === "send") {
       await deleteCmd();
       const channel = msg.mentions.channels.first();
@@ -8023,20 +7952,12 @@ async function sendRefundLog(state, request, admin) {
   console.log(
     `Refund #${request.id} (Moderator: ${request.modName}, User: ${request.userName}, Betrag: ${request.amount} Kekse) wurde von ${admin.username} ${state}.`,
   );
-  const logChannel = client.channels.cache.get(config.channels.logs);
-  if (!logChannel) return;
-  const logEmbed = new EmbedBuilder()
-    .setColor("#ffffff")
-    .setAuthor({
-      name: admin.username,
-      iconURL: admin.displayAvatarURL({ size: 512 }),
-    })
-    .setDescription(
-      `**Aktion:** \`Refund ${state}\`\n**Moderator:** ${request.modName}\n**User:** ${request.userName}\n**Betrag:** ${formatNumber(request.amount)} Kekse\n**Beschreibung:** ${request.description || "Keine"}\n**Administrator:** ${admin.username}`,
-    )
-    .setFooter({ text: "Kekse Bot | Refund System" })
-    .setTimestamp();
-  await logChannel.send({ embeds: [logEmbed] }).catch(() => {});
+  await kekseLog({
+    footer: "Refund System",
+    action: `Refund ${state}`,
+    user: admin,
+    details: `**Moderator:** ${request.modName}\n**User:** ${request.userName}\n**Betrag:** ${formatNumber(request.amount)} Kekse\n**Beschreibung:** ${request.description || "Keine"}\n**Administrator:** ${admin.username}`,
+  });
 }
 export function initRefunds(client) {
   client.on("messageCreate", async (msg) => {
@@ -8310,22 +8231,13 @@ export function initPing(client) {
         content: `:ping_pong: **Pong!**\n- API-Latenz: \`${roundtrip}ms\`\n- WebSocket: \`${wsPing}ms\``,
       })
       .catch(() => {});
-    const logChannel = client.channels.cache.get(config.channels.logs);
-    if (logChannel) {
-      const kekseLog = new EmbedBuilder()
-        .setColor("#ffffff")
-        .setAuthor({
-          name: msg.author.username,
-          iconURL: msg.author.displayAvatarURL({ size: 512 }),
-        })
-        .setDescription(
-          `**Aktion:** \`!ping\`\n**Ergebnis:** RT: \`${roundtrip}ms\` | WS: \`${wsPing}ms\``,
-        )
-        .setFooter({ text: "Kekse Bot | System Check" })
-        .setTimestamp();
-      await logChannel.send({ embeds: [kekseLog] });
-      console.log(`<@${msg.author.id}> hat die "ping"-Funktion genutzt`);
-    }
+    await kekseLog({
+      footer: "System Check",
+      action: "!ping",
+      user: msg.author,
+      details: `**Ergebnis:** RT: \`${roundtrip}ms\` | WS: \`${wsPing}ms\``,
+    });
+    console.log(`<@${msg.author.id}> hat die "ping"-Funktion genutzt`);
     setTimeout(() => {
       sentMsg.delete().catch(() => {});
       msg.delete().catch(() => {});
@@ -8796,20 +8708,7 @@ export async function initTickets(client) {
     ticketQueue = run.catch(function () {});
     return run;
   }
-  const sendKekseLog = async (action, user, details) => {
-    const logChannel = client.channels.cache.get(config.channels.logs);
-    if (!logChannel) return;
-    const logEmbed = new EmbedBuilder()
-      .setColor("#ffffff")
-      .setAuthor({
-        name: user.username,
-        iconURL: user.displayAvatarURL({ size: 512 }),
-      })
-      .setDescription(`**Aktion:** \`${action}\`\n${details}`)
-      .setFooter({ text: "Kekse Bot | Ticket System" })
-      .setTimestamp();
-    await logChannel.send({ embeds: [logEmbed] }).catch(() => {});
-  };
+  const sendKekseLog = kekseLogFor("Ticket System");
   function hasEconomyAccount(target) {
     if (!target) return false;
     const member = target.member || target;
@@ -9103,20 +9002,7 @@ function toMonospace(text) {
   return result;
 }
 export function initVoiceChannels(client) {
-  const sendKekseLog = async (action, user, details) => {
-    const logChannel = client.channels.cache.get(config.channels.logs);
-    if (!logChannel) return;
-    const logEmbed = new EmbedBuilder()
-      .setColor("#ffffff")
-      .setAuthor({
-        name: user.username,
-        iconURL: user.displayAvatarURL({ size: 512 }),
-      })
-      .setDescription(`**Aktion:** \`${action}\`\n${details}`)
-      .setFooter({ text: "Kekse Bot | Voice System" })
-      .setTimestamp();
-    await logChannel.send({ embeds: [logEmbed] }).catch(() => {});
-  };
+  const sendKekseLog = kekseLogFor("Voice System");
   client.on("voiceStateUpdate", async (oldState, newState) => {
     const { member, guild } = newState;
     if (!member || member.user.bot) return;
@@ -10158,16 +10044,11 @@ async function dashLog(level, action, userId, details) {
   console.log(
     `[Dashboard] (${level}) ${action} -> <@${userId}>${details ? " | " + details : ""}`,
   );
-  const ch = client.channels.cache.get(config.channels.logs);
-  if (!ch) return;
-  const embed = new EmbedBuilder()
-    .setColor("#ffffff")
-    .setDescription(
-      `**Aktion:** \`Dashboard: ${action}\`\n**Ziel:** <@${userId}> (\`${userId}\`)\n**Token:** ${DASHBOARD_LEVEL_NAMES[level] || level}${details ? `\n**Info:** ${details}` : ""}`,
-    )
-    .setFooter({ text: "Kekse Bot | Dashboard" })
-    .setTimestamp();
-  await ch.send({ embeds: [embed] }).catch(() => {});
+  await kekseLog({
+    footer: "Dashboard",
+    action: `Dashboard: ${action}`,
+    details: `**Ziel:** <@${userId}> (\`${userId}\`)\n**Token:** ${DASHBOARD_LEVEL_NAMES[level] || level}${details ? `\n**Info:** ${details}` : ""}`,
+  });
 }
 async function buildUserDatabase(guild) {
   const Storage = mongoose.model("BotStorage");
@@ -11349,35 +11230,15 @@ async function getActorIdentity(actor) {
   return { id: discordId || client.user.id, user: user || client.user };
 }
 async function sendActionLog(user, footer, action, details) {
-  const channel = client.channels.cache.get(config.channels.logs);
-  if (!channel) return;
-  const embed = new EmbedBuilder()
-    .setColor("#ffffff")
-    .setAuthor({
-      name: user.username,
-      iconURL: user.displayAvatarURL({ size: 512 }),
-    })
-    .setDescription(`**Aktion:** \`${action}\`\n${details}`)
-    .setTimestamp();
-  if (footer) embed.setFooter({ text: `Kekse Bot | ${footer}` });
-  await channel.send({ embeds: [embed] }).catch(function () {});
+  await kekseLog({ footer, action, user, details });
 }
 async function sendModActionLog(user, label, target, reason, extra) {
-  const channel = client.channels.cache.get(config.channels.logs);
-  if (!channel) return;
-  const embed = new EmbedBuilder()
-    .setColor("#ffffff")
-    .setAuthor({
-      name: user.username,
-      iconURL: user.displayAvatarURL({ size: 512 }),
-    })
-    .setTitle(`Mod-Aktion: ${label}`)
-    .setDescription(
-      `**Target:** ${target.tag || target.id} (\`${target.id}\`)\n**Grund:** ${reason}${extra ? `\n**Info:** ${extra}` : ""}`,
-    )
-    .setFooter({ text: "Kekse Bot | Moderation System" })
-    .setTimestamp();
-  await channel.send({ embeds: [embed] }).catch(function () {});
+  await kekseLog({
+    footer: "Moderation System",
+    user,
+    title: `Mod-Aktion: ${label}`,
+    description: `**Target:** ${target.tag || target.id} (\`${target.id}\`)\n**Grund:** ${reason}${extra ? `\n**Info:** ${extra}` : ""}`,
+  });
 }
 async function logDashboardAction(actor, action, userId, data) {
   try {
@@ -13712,23 +13573,13 @@ async function handleSlashCommand(interaction) {
       flags: [MessageFlags.Ephemeral],
     });
   }
-  const sendKekseLog = async (cmdName, target, content) => {
-    const logChannel = client.channels.cache.get(config.channels.logs);
-    if (logChannel) {
-      const kekseEmbed = new EmbedBuilder()
-        .setColor("#ffffff")
-        .setAuthor({
-          name: user.username,
-          iconURL: user.displayAvatarURL({ size: 512 }),
-        })
-        .setDescription(
-          `**Aktion:** \`/${cmdName}\`\n**Ziel:** ${target}\n**Inhalt:**\n\`\`\`${content || "Kein Inhalt"}\`\`\``,
-        )
-        .setFooter({ text: "Kekse Bot | Message System" })
-        .setTimestamp();
-      await logChannel.send({ embeds: [kekseEmbed] }).catch(() => {});
-    }
-  };
+  const sendKekseLog = (cmdName, target, content) =>
+    kekseLog({
+      footer: "Message System",
+      action: `/${cmdName}`,
+      user,
+      details: `**Ziel:** ${target}\n**Inhalt:**\n\`\`\`${content || "Kein Inhalt"}\`\`\``,
+    });
   if (commandName === "leaderboard") {
     const StorageModel = mongoose.model("BotStorage");
     const sorted = await StorageModel.find(
@@ -13865,24 +13716,15 @@ async function handleSlashCommand(interaction) {
         content: `**Pong!**\n- API-Latenz: \`${roundtrip}ms\`\n- WebSocket: \`${wsPing}ms\``,
       })
       .catch(() => {});
-    const logChannel = client.channels.cache.get(config.channels.logs);
     console.log(
       `<@${user.id}> hat eine Pingabfrage gestartet. Antwort: API-Latenz:${roundtrip}ms , WebSocket:${wsPing}ms`,
     );
-    if (logChannel) {
-      const kekseLog = new EmbedBuilder()
-        .setColor("#ffffff")
-        .setAuthor({
-          name: user.username,
-          iconURL: user.displayAvatarURL({ size: 512 }),
-        })
-        .setDescription(
-          `**Aktion:** \`/ping\`\n**Ergebnis:** RT: \`${roundtrip}ms\` | WS: \`${wsPing}ms\``,
-        )
-        .setFooter({ text: "Kekse Bot | System Check" })
-        .setTimestamp();
-      await logChannel.send({ embeds: [kekseLog] }).catch(() => {});
-    }
+    await kekseLog({
+      footer: "System Check",
+      action: "/ping",
+      user,
+      details: `**Ergebnis:** RT: \`${roundtrip}ms\` | WS: \`${wsPing}ms\``,
+    });
   }
   if (commandName === "clear") {
     if (!member.roles.cache.has(config.roles.team)) {
@@ -13975,22 +13817,13 @@ async function handleSlashCommand(interaction) {
     console.log(
       `<@${user.id}> hat die "clear"-Funktion genutzt: ${deletedCount} innerhalb von ${duration}s in ${targetChannel} gelöscht`,
     );
-    const logChannel = client.channels.cache.get(config.channels.logs);
-    if (logChannel) {
-      const userList = targetUser ? `<@${targetUser.id}>` : "Alle User";
-      const logEmbed = new EmbedBuilder()
-        .setColor("#ffffff")
-        .setAuthor({
-          name: user.username,
-          iconURL: user.displayAvatarURL({ size: 512 }),
-        })
-        .setDescription(
-          `**Aktion:** \`Clear\`\n\n**Kanal:** <#${targetChannel.id}>\n**Anzahl:** ${deletedCount}\n**Filter (User):** ${userList}\n**Zeitrahmen:** ${timeframe || "Keiner"}\n**Dauer:** ${duration}s`,
-        )
-        .setFooter({ text: "Kekse Bot | Moderation System" })
-        .setTimestamp();
-      await logChannel.send({ embeds: [logEmbed] }).catch(() => {});
-    }
+    const userList = targetUser ? `<@${targetUser.id}>` : "Alle User";
+    await kekseLog({
+      footer: "Moderation System",
+      action: "Clear",
+      user,
+      details: `\n**Kanal:** <#${targetChannel.id}>\n**Anzahl:** ${deletedCount}\n**Filter (User):** ${userList}\n**Zeitrahmen:** ${timeframe || "Keiner"}\n**Dauer:** ${duration}s`,
+    });
   }
   if (commandName === "giveaway") {
     if (!member.roles.cache.has(config.roles.team)) {
@@ -14179,25 +14012,13 @@ async function handleSlashCommand(interaction) {
     }
   }
   let moderationData = (await getMData("moderation")) || { warns: {} };
-  const sendModLog = async (action, target, reason, extra = null) => {
-    const logChannel = await client.channels
-      .fetch(config.channels.logs)
-      .catch(() => null);
-    if (!logChannel) return;
-    const kekseEmbed = new EmbedBuilder()
-      .setColor("#ffffff")
-      .setAuthor({
-        name: user.username,
-        iconURL: user.displayAvatarURL({ size: 512 }),
-      })
-      .setTitle(`🛠️ Mod-Aktion: ${action}`)
-      .setDescription(
-        `**Target:** ${target.tag || target.id} (\`${target.id}\`)\n**Grund:** ${reason}${extra ? `\n**Info:** ${extra}` : ""}`,
-      )
-      .setFooter({ text: "Kekse Bot | Moderation System" })
-      .setTimestamp();
-    await logChannel.send({ embeds: [kekseEmbed] }).catch(() => {});
-  };
+  const sendModLog = (action, target, reason, extra = null) =>
+    kekseLog({
+      footer: "Moderation System",
+      user,
+      title: `🛠️ Mod-Aktion: ${action}`,
+      description: `**Target:** ${target.tag || target.id} (\`${target.id}\`)\n**Grund:** ${reason}${extra ? `\n**Info:** ${extra}` : ""}`,
+    });
   if (commandName === "timeout") {
     const targetUser = options.getUser("nutzer");
     const durationStr = options.getString("dauer");
@@ -14451,21 +14272,12 @@ async function handleSlashCommand(interaction) {
     countingData.currentNumber = newNum;
     countingData.direction = newNum < 0 ? -1 : 1;
     await saveCounting();
-    const logChannel = client.channels.cache.get(config.channels.logs);
-    if (logChannel) {
-      const logEmbed = new EmbedBuilder()
-        .setColor("#ffffff")
-        .setAuthor({
-          name: user.username,
-          iconURL: user.displayAvatarURL({ size: 512 }),
-        })
-        .setDescription(
-          `**Aktion:** \`Counting Reset (Admin)\`\nDie Zahl wurde manuell auf **${newNum}** gesetzt.`,
-        )
-        .setFooter({ text: "Kekse Bot | Counting System" })
-        .setTimestamp();
-      await logChannel.send({ embeds: [logEmbed] }).catch(() => {});
-    }
+    await kekseLog({
+      footer: "Counting System",
+      action: "Counting Reset (Admin)",
+      user,
+      details: `Die Zahl wurde manuell auf **${newNum}** gesetzt.`,
+    });
     await interaction.reply({
       content: ` Die nächste Zahl wurde auf **${newNum}** gesetzt.`,
       flags: [MessageFlags.Ephemeral],
@@ -14994,21 +14806,12 @@ async function handleSlashCommand(interaction) {
       ephemeral: false,
       allowedMentions: { parse: [] },
     });
-    const logChannel = client.channels.cache.get(config.channels.logs);
-    if (logChannel) {
-      const logEmbed = new EmbedBuilder()
-        .setColor("#ffffff")
-        .setAuthor({
-          name: user.username,
-          iconURL: user.displayAvatarURL({ size: 512 }),
-        })
-        .setDescription(
-          `**Aktion:** \`Reminder gesetzt\`\n**Zeitraum:** ${timeStr}\n**Grund:** ${reason}`,
-        )
-        .setFooter({ text: "Kekse Bot | Reminder System" })
-        .setTimestamp();
-      await logChannel.send({ embeds: [logEmbed] }).catch(() => {});
-    }
+    await kekseLog({
+      footer: "Reminder System",
+      action: "Reminder gesetzt",
+      user,
+      details: `**Zeitraum:** ${timeStr}\n**Grund:** ${reason}`,
+    });
   }
   if (commandName === "zweitaccount") {
     if (
@@ -15050,20 +14853,11 @@ async function handleSlashCommand(interaction) {
         content: `✅ Die Accounts <@${input1}> und <@${input2}> wurden erfolgreich verknüpft.`,
         flags: [MessageFlags.Ephemeral],
       });
-      const logChannel = client.channels.cache.get(config.channels.logs);
-      if (logChannel) {
-        const logEmbed = new EmbedBuilder()
-          .setColor("#ffffff")
-          .setAuthor({
-            name: user.username,
-            iconURL: user.displayAvatarURL({ size: 512 }),
-          })
-          .setDescription(
-            `**Aktion:** \`Zweitaccount verknüpft\`\n**Accounts:** <@${input1}> und <@${input2}>\n**Gruppe Gesamt:** ${finalGroup.map((uid) => `<@${uid}>`).join(", ")}`,
-          )
-          .setTimestamp();
-        await logChannel.send({ embeds: [logEmbed] }).catch(() => {});
-      }
+      await kekseLog({
+        action: "Zweitaccount verknüpft",
+        user,
+        details: `**Accounts:** <@${input1}> und <@${input2}>\n**Gruppe Gesamt:** ${finalGroup.map((uid) => `<@${uid}>`).join(", ")}`,
+      });
       console.log(`<@${user.id}> hat einen Zweitaccount verifiziert`);
     }
     if (subCommand === "remove") {
@@ -15096,20 +14890,11 @@ async function handleSlashCommand(interaction) {
         content: `✅ Der Account <@${targetId}> wurde aus dem Netzwerk gelöst.`,
         flags: [MessageFlags.Ephemeral],
       });
-      const logChannel = client.channels.cache.get(config.channels.logs);
-      if (logChannel) {
-        const logEmbed = new EmbedBuilder()
-          .setColor("#ffffff")
-          .setAuthor({
-            name: user.username,
-            iconURL: user.displayAvatarURL({ size: 512 }),
-          })
-          .setDescription(
-            `**Aktion:** \`Zweitaccount entfernt\`\n**Account:** <@${targetId}>\n**Vorherige Gruppe:** ${fullGroup.map((uid) => `<@${uid}>`).join(", ")}`,
-          )
-          .setTimestamp();
-        await logChannel.send({ embeds: [logEmbed] }).catch(() => {});
-      }
+      await kekseLog({
+        action: "Zweitaccount entfernt",
+        user,
+        details: `**Account:** <@${targetId}>\n**Vorherige Gruppe:** ${fullGroup.map((uid) => `<@${uid}>`).join(", ")}`,
+      });
       console.log(`<@${user.id}> hat einen Zweitaccount entfernt`);
     }
   }
