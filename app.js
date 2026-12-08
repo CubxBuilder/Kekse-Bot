@@ -1,4 +1,4 @@
-  import {
+import {
   Client,
   ModalBuilder,
   REST,
@@ -43,7 +43,7 @@ const EMBED_COLOR = 0xffffff;
 const ACCOUNT_REQUIRED_TEXT =
   "Du benötigst ein registriertes Bankkonto um diese Funktion nutzen zu können. (`!bank create`)";
 const ACCOUNT_BLOCKED_TEXT = "Dein Konto ist gesperrt.";
-function noop() {}
+function noop() { }
 function returnNull() {
   return null;
 }
@@ -380,7 +380,7 @@ function writeLogLine(entry) {
     logStream = fs.createWriteStream(path.join(LOG_DIR, `${day}.log`), {
       flags: "a",
     });
-    logStream.on("error", () => {});
+    logStream.on("error", () => { });
     logStreamDate = day;
   }
   logStream.write(JSON.stringify(entry) + "\n");
@@ -397,7 +397,7 @@ async function readLogFile(day) {
       try {
         const e = JSON.parse(line);
         out.push({ t: e.t, m: e.m, type: e.type });
-      } catch {}
+      } catch { }
     }
     return out;
   } catch {
@@ -729,7 +729,7 @@ async function handleRankConfirm(interaction) {
     if (!data.userId) data.userId = interaction.user.id;
     if (!data.username) data.username = interaction.user.username;
     await setEcoData(interaction.user.id, data);
-        await logTransaction(
+    await logTransaction(
       interaction.user.id,
       price,
       "minus",
@@ -1099,7 +1099,7 @@ function normalizeInventory(raw) {
         : 0;
     inv.items[type] = Math.max(0, count);
   }
-  inv.items.christmasCookie = Math.max(0,Number(source.items?.christmasCookie)||0);
+  inv.items.christmasCookie = Math.max(0, Number(source.items?.christmasCookie) || 0);
   return inv;
 }
 let inventoryQueue = Promise.resolve();
@@ -1391,42 +1391,42 @@ export function initInventory(client) {
   });
 }
 async function showInventory(member, send) {
-    const reply = await send(await buildInventoryView(member));
-    const collector = reply.createMessageComponentCollector({
-      idle: 30000,
-      time: 600000,
-    });
-    collector.on("collect", async function (interaction) {
-      if (interaction.user.id !== member.id) {
-        return interaction.reply({
-          content: "Das ist nicht dein Inventar. Benutze selbst `!inventory`.",
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-      if (interaction.customId === "inventory_close") {
-        await interaction.deferUpdate().catch(noop);
-        return collector.stop("closed");
-      }
-      await interaction.deferUpdate().catch(noop);
-      const type = interaction.values[0];
-      const result = await withUserLock(interaction.user.id, function () {
-        return activateInventoryItem(interaction.member, type);
+  const reply = await send(await buildInventoryView(member));
+  const collector = reply.createMessageComponentCollector({
+    idle: 30000,
+    time: 600000,
+  });
+  collector.on("collect", async function (interaction) {
+    if (interaction.user.id !== member.id) {
+      return interaction.reply({
+        content: "Das ist nicht dein Inventar. Benutze selbst `!inventory`.",
+        flags: [MessageFlags.Ephemeral],
       });
-      const fresh = await interaction.guild.members
-        .fetch({ user: interaction.user.id, force: true })
-        .catch(function () {
-          return interaction.member;
-        });
-      await interaction
-        .editReply(await buildInventoryView(fresh))
-        .catch(noop);
-      await interaction
-        .followUp({ content: result.text, flags: MessageFlags.Ephemeral })
-        .catch(noop);
+    }
+    if (interaction.customId === "inventory_close") {
+      await interaction.deferUpdate().catch(noop);
+      return collector.stop("closed");
+    }
+    await interaction.deferUpdate().catch(noop);
+    const type = interaction.values[0];
+    const result = await withUserLock(interaction.user.id, function () {
+      return activateInventoryItem(interaction.member, type);
     });
-    collector.on("end", function () {
-      reply.delete().catch(noop);
-    });
+    const fresh = await interaction.guild.members
+      .fetch({ user: interaction.user.id, force: true })
+      .catch(function () {
+        return interaction.member;
+      });
+    await interaction
+      .editReply(await buildInventoryView(fresh))
+      .catch(noop);
+    await interaction
+      .followUp({ content: result.text, flags: MessageFlags.Ephemeral })
+      .catch(noop);
+  });
+  collector.on("end", function () {
+    reply.delete().catch(noop);
+  });
 }
 async function inventoryAccessError(member) {
   if (!member.roles.cache.has(config.roles.economy)) {
@@ -1704,7 +1704,7 @@ async function playHighLow(userId, betAmount, startBalance, limitText, reply) {
     "A",
   ];
   const suits = [":spades:", ":hearts:", ":diamonds:", ":clubs:"];
-  const WIN_CHANCE = 1/3;
+  const WIN_CHANCE = 1 / 3;
   const drawRigged = (current, choice) => {
     const win = crypto.randomInt(1000000) < WIN_CHANCE * 1000000;
     const values = ranks.map((_, i) => i + 2);
@@ -2371,7 +2371,7 @@ export async function initEconomySystem(client) {
           },
         )
         .setFooter({
-            text: "Ab einem Kontostand von 100.000 Keksen steigen die Preise um 2% des Betrags.\nGekaufte Items löst du mit \`!inventory\` ein. Für den Einkauf benötigst du ein registriertes Konto (!bank create).",
+          text: "Ab einem Kontostand von 100.000 Keksen steigen die Preise um 2% des Betrags.\nGekaufte Items löst du mit \`!inventory\` ein. Für den Einkauf benötigst du ein registriertes Konto (!bank create).",
         });
       const row1 = new ActionRowBuilder().addComponents(
         [
@@ -2965,10 +2965,10 @@ export async function initEconomySystem(client) {
           (userData.balance || 0) + (won ? betAmount : -betAmount);
         console.log(
           `<@${msg.author.id}> hat im Coinflip ` +
-            betAmount +
-            ` Kekse ` +
-            (won ? `gewonnen` : `verloren`) +
-            `.`,
+          betAmount +
+          ` Kekse ` +
+          (won ? `gewonnen` : `verloren`) +
+          `.`,
         );
         await logTransaction(
           msg.author.id,
@@ -3909,7 +3909,7 @@ export async function initEconomySystem(client) {
         if (confirmed) itemType = itemType.slice(8);
         const respond = confirmed
           ? ({ flags, ...payload }) =>
-              interaction.update({ embeds: [], components: [], ...payload })
+            interaction.update({ embeds: [], components: [], ...payload })
           : (payload) => interaction.reply(payload);
         if (itemType === "xpUp") {
           const data = (await getEcoData(interaction.user.id)) || {};
@@ -4181,12 +4181,12 @@ export function initAdminFun(client) {
   let isMarathonRunning = false;
   let lastCountingEasterEggDate = "";
   client.on("messageCreate", async (msg) => {
-  if (msg.channel.id === config.channels.counting && !msg.author.bot && /^\d+$/.test(msg.content.trim())) {
+    if (msg.channel.id === config.channels.counting && !msg.author.bot && /^\d+$/.test(msg.content.trim())) {
       const now = new Date();
       const today = now.toDateString();
       if (now.getHours() === 0 && now.getMinutes() === 0 && lastCountingEasterEggDate !== today) {
-          lastCountingEasterEggDate = today;
-          await msg.reply("Hast du nichts besseres zu tun als um 00:00 Uhr auf einem Discord Server Zahlen in einen Channel zu schreiben?");
+        lastCountingEasterEggDate = today;
+        await msg.reply("Hast du nichts besseres zu tun als um 00:00 Uhr auf einem Discord Server Zahlen in einen Channel zu schreiben?");
       }
       return;
     }
@@ -4195,7 +4195,7 @@ export function initAdminFun(client) {
     const cmd = args.shift().toLowerCase();
     if (cmd === 'party') {
       let out = '';
-      for (let i=0;i<12;i++) {
+      for (let i = 0; i < 12; i++) {
         out += ' <a:pepehardcoremusic:1467242241377570892>';
         if (i == 3 || i == 7) {
           out += "\n"
@@ -4203,90 +4203,90 @@ export function initAdminFun(client) {
       }
       await msg.channel.send(out);
     }
-if (cmd === 'marathon') {
-    if (isMarathonRunning) return msg.reply('Du läufst bereits einen Marathon!');
-    isMarathonRunning = true;
-    const totalSteps = 20;
-    let currentStep = 0;
-    const renderFrame = (step, finished = false) => {
+    if (cmd === 'marathon') {
+      if (isMarathonRunning) return msg.reply('Du läufst bereits einen Marathon!');
+      isMarathonRunning = true;
+      const totalSteps = 20;
+      let currentStep = 0;
+      const renderFrame = (step, finished = false) => {
         const spaceBefore = ' '.repeat(step);
-        const spaceAfter = '  '.repeat(totalSteps-step);
+        const spaceAfter = '  '.repeat(totalSteps - step);
         const ground = '""""""""""""""""""""""""""""""""""""""""""""""""""""""';
         if (finished) {
-            return `\`\`\`\n${spaceBefore}\\o/\n${spaceBefore} T \n${spaceBefore}/ \\\n${ground}\n\`\`\``;
+          return `\`\`\`\n${spaceBefore}\\o/\n${spaceBefore} T \n${spaceBefore}/ \\\n${ground}\n\`\`\``;
         }
         const legs = step % 2 === 0 ? ' /\\' : ' /|';
         return `\`\`\`\n ${spaceBefore} o \n ${spaceBefore}/T\\\n${spaceBefore}${legs}${spaceAfter}🍪\n${ground}\n\`\`\``;
-    };
-    try {
+      };
+      try {
         const animMessage = await msg.reply(renderFrame(0));
         const interval = setInterval(async () => {
-            currentStep++;
-            try {
-                if (currentStep < totalSteps) {
-                    await animMessage.edit(renderFrame(currentStep, false));
-                } else {
-                    clearInterval(interval);
-                    await animMessage.edit(renderFrame(currentStep, true));
-                    const data = await getEcoData(msg.author.id);
-                    data.balance += 10;
-                    await setEcoData(msg.author.id, data);
-                    await logTransaction(msg.author.id, 10, "plus", `AdminFun (Marathon)`);
-                    await msg.reply('Du hast 10 Kekse gefunden!');
-                    isMarathonRunning = false;
-                }
-            } catch {
-                clearInterval(interval);
-                isMarathonRunning = false;
+          currentStep++;
+          try {
+            if (currentStep < totalSteps) {
+              await animMessage.edit(renderFrame(currentStep, false));
+            } else {
+              clearInterval(interval);
+              await animMessage.edit(renderFrame(currentStep, true));
+              const data = await getEcoData(msg.author.id);
+              data.balance += 10;
+              await setEcoData(msg.author.id, data);
+              await logTransaction(msg.author.id, 10, "plus", `AdminFun (Marathon)`);
+              await msg.reply('Du hast 10 Kekse gefunden!');
+              isMarathonRunning = false;
             }
+          } catch {
+            clearInterval(interval);
+            isMarathonRunning = false;
+          }
         }, 1000);
-    } catch {
+      } catch {
         isMarathonRunning = false;
+      }
     }
-  }
     if (cmd === "time") {
       return msg.reply(`UTC: ${new Date().toLocaleString("de-DE", { timeZone: "UTC" })}\nDeutschland: ${new Date().toLocaleString("de-DE", { timeZone: TIMEZONE })}`);
     }
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const activeOvens = new Set();
-if (cmd === "oven") {
-    if (activeOvens.has(msg.author.id)) {
+    const activeOvens = new Set();
+    if (cmd === "oven") {
+      if (activeOvens.has(msg.author.id)) {
         return msg.reply("Dein Ofen läuft bereits! Konzentrier dich auf deinen aktuellen Keks.");
-    }
-    activeOvens.add(msg.author.id);
-    const countdownMsg = await msg.reply("Versuche nach 10 Sekunden zu stoppen, damit der Keks nicht verbrennt. (Start in 3)");
-    await sleep(1000);
-    await countdownMsg.edit("Versuche nach 10 Sekunden zu stoppen, damit der Keks nicht verbrennt. (Start in 2)");
-    await sleep(1000);
-    await countdownMsg.edit("Versuche nach 10 Sekunden zu stoppen, damit der Keks nicht verbrennt. (Start in 1)");
-    await sleep(1000);
-    await countdownMsg.edit("Versuche nach 10 Sekunden zu stoppen, damit der Keks nicht verbrennt. (Start)");
-    await msg.channel.send("Start!");
-    const startTime = Date.now();
-    const filter = (m) => m.author.id === msg.author.id;
-    const collector = msg.channel.createMessageCollector({
+      }
+      activeOvens.add(msg.author.id);
+      const countdownMsg = await msg.reply("Versuche nach 10 Sekunden zu stoppen, damit der Keks nicht verbrennt. (Start in 3)");
+      await sleep(1000);
+      await countdownMsg.edit("Versuche nach 10 Sekunden zu stoppen, damit der Keks nicht verbrennt. (Start in 2)");
+      await sleep(1000);
+      await countdownMsg.edit("Versuche nach 10 Sekunden zu stoppen, damit der Keks nicht verbrennt. (Start in 1)");
+      await sleep(1000);
+      await countdownMsg.edit("Versuche nach 10 Sekunden zu stoppen, damit der Keks nicht verbrennt. (Start)");
+      await msg.channel.send("Start!");
+      const startTime = Date.now();
+      const filter = (m) => m.author.id === msg.author.id;
+      const collector = msg.channel.createMessageCollector({
         filter,
         max: 1,
         time: 20000
-    });
-    collector.on("collect", async (userMsg) => {
+      });
+      collector.on("collect", async (userMsg) => {
         const elapsedMs = Date.now() - startTime;
         const elapsedSec = (elapsedMs / 1000).toFixed(2);
         const diffMs = Math.abs(elapsedMs - 10000);
         const diffSec = (diffMs / 1000).toFixed(2);
         if (diffMs <= 150) {
-            await userMsg.reply(`:cookie: Glückwunsch! Ein perfekter Keks! (${elapsedSec}s, Abweichung: ${diffMs}ms)`);
+          await userMsg.reply(`:cookie: Glückwunsch! Ein perfekter Keks! (${elapsedSec}s, Abweichung: ${diffMs}ms)`);
         } else if (elapsedMs < 9850) {
-            await userMsg.reply(`:flatbread: es scheint als wäre der Keks noch roh (${elapsedSec}s, ${diffSec}s zu wenig)`);
+          await userMsg.reply(`:flatbread: es scheint als wäre der Keks noch roh (${elapsedSec}s, ${diffSec}s zu wenig)`);
         } else {
-            await userMsg.reply(`:fire: Ajajaj, hier riechts ein bisschen verkokelt (${elapsedSec}s, ${diffSec}s zu viel)`);
+          await userMsg.reply(`:fire: Ajajaj, hier riechts ein bisschen verkokelt (${elapsedSec}s, ${diffSec}s zu viel)`);
         }
       });
       collector.on("end", async (collected, reason) => {
-          activeOvens.delete(msg.author.id);
-          if (reason === "time" && collected.size === 0) {
-              await msg.channel.send(`<@${msg.author.id}> Dein Keks ist in Flammen aufgegangen!`);
-          }
+        activeOvens.delete(msg.author.id);
+        if (reason === "time" && collected.size === 0) {
+          await msg.channel.send(`<@${msg.author.id}> Dein Keks ist in Flammen aufgegangen!`);
+        }
       });
     }
   });
@@ -4364,118 +4364,118 @@ export async function wither(client) {
   setInterval(() => applyWither().catch(console.error), interval);
 }
 export async function advent2026(client) {
-const rewards = [
-{type:"cookies",amount:500,text:"500 Kekse"},
-{type:"xp",amount:100,text:"100 XP"},
-{type:"item",item:"charred",amount:1,text:"1x Verkohlter Keks"},
-{type:"cookies",amount:1000,text:"1.000 Kekse"},
-{type:"item",item:"puffer",amount:1,text:"1x Counting Puffer"},
-{type:"xp",amount:250,text:"250 XP"},
-{type:"cookies",amount:2000,text:"2.000 Kekse"},
-{type:"item",item:"xp30",amount:1,text:"1x Counting XP Booster (30 Min)"},
-{type:"cookies",amount:750,text:"750 Kekse"},
-{type:"xp",amount:500,text:"500 XP"},
-{type:"item",item:"charred",amount:1,text:"1x Verkohlter Keks"},
-{type:"cookies",amount:2500,text:"2.500 Kekse"},
-{type:"item",item:"xp60",amount:1,text:"1x Counting XP Booster (60 Min)"},
-{type:"cookies",amount:1500,text:"1.500 Kekse"},
-{type:"xp",amount:750,text:"750 XP"},
-{type:"item",item:"giveaway",amount:1,text:"1x Double Chance Giveaway"},
-{type:"cookies",amount:3000,text:"3.000 Kekse"},
-{type:"item",item:"puffer",amount:1,text:"1x Counting Puffer"},
-{type:"xp",amount:1000,text:"1.000 XP"},
-{type:"cookies",amount:2000,text:"2.000 Kekse"},
-{type:"item",item:"charred",amount:1,text:"1x Verkohlter Keks"},
-{type:"cookies",amount:5000,text:"5.000 Kekse"},
-{type:"item",item:"xp60",amount:1,text:"1x Counting XP Booster (60 Min)"},
-{type:"special",text:"10.000 Kekse, 1x VIP-Rolle (7d), 1x Weihnachts-Keks 2026"}
-];
-const getDay=()=>{
-const parts=new Intl.DateTimeFormat("en-CA",{timeZone: TIMEZONE,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());
-const values=Object.fromEntries(parts.map(p=>[p.type,p.value]));
-return values.year==="2026"&&values.month==="12"?Number(values.day):0;
-};
-const buildPanel=(day)=>{
-const getDate=()=>{
-const parts=new Intl.DateTimeFormat("de-DE",{timeZone: TIMEZONE,day:"2-digit",month:"2-digit",year:"numeric"}).format(new Date());
-return parts;
-};
-const formatReward=(i)=>{
-const num=String(i+1).padStart(2,"0");
-return i+1<day?`**${num}** | \`${rewards[i].text}\``:`**${num}** | \`Geschlossen\``;
-};
-const first=rewards.slice(0,12).map((r,i)=>formatReward(i)).join("\n");
-const second=rewards.slice(12,24).map((r,i)=>formatReward(i+12)).join("\n");
-const embed=new EmbedBuilder().setColor(EMBED_COLOR).setTitle("🎄 Adventskalender 2026").setDescription(`**Heute:** ${getDate()}`).addFields({name:"Türchen:",value:first,inline:true},{name:"\u200B",value:second,inline:true}).setFooter({text:"Kekse Clan | Weihnachten 2026"});
-const row=new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("advent2026_claim").setLabel(day>=1&&day<=24?`Türchen ${day} öffnen`:"Adventskalender öffnen").setStyle(ButtonStyle.Success));
-return {embeds:[embed],components:[row]};
-};
-const panelKey="advent2026_panel";
-const panelData=await dbGet("economy",panelKey);
-if(panelData){
-const panelChannel=await client.channels.fetch(panelData.channelId).catch(returnNull);
-if(panelChannel){
-const panelMessage=await panelChannel.messages.fetch(panelData.messageId).catch(returnNull);
-if(panelMessage) await panelMessage.edit(buildPanel(getDay())).catch(noop);
-}
-}
-const messageHandler=async msg=>{
-if(msg.author.bot||!msg.guild||msg.content.trim()!=="!setup_advent2026")return;
-const existing=await dbGet("economy",panelKey);
-if(existing)return msg.reply("Das Adventskalender-Panel wurde bereits erstellt.");
-const panel=await msg.channel.send(buildPanel(getDay()));
-await dbSet("economy",panelKey,{channelId:msg.channel.id,messageId:panel.id});
-await msg.reply("Das Adventskalender-Panel wurde erstellt und gespeichert.");
-};
-const buttonHandler=async interaction=>{
-if(!interaction.isButton()||interaction.customId!=="advent2026_claim")return;
-const today=getDay();
-const panelInfo=await dbGet("economy",panelKey);
-if(panelInfo&&interaction.message.id===panelInfo.messageId){
-await interaction.message.edit(buildPanel(today)).catch(noop);
-}
-if(today<1||today>24)return interaction.reply({content:"Der Adventskalender ist derzeit nicht verfügbar.",flags:MessageFlags.Ephemeral});
-if(!interaction.guild)return;
-const userId=interaction.user.id;
-const member=await interaction.guild.members.fetch(userId).catch(returnNull);
-if(!member||!member.roles.cache.has(config.roles.economy))return interaction.reply({content:"Du benötigst ein registriertes Kekse-Konto, um das Türchen zu öffnen.",flags:MessageFlags.Ephemeral});
-const eco=await getEcoData(userId);
-if(!eco||eco.blocked)return interaction.reply({content:"Dein Konto ist gesperrt oder nicht verfügbar.",flags:MessageFlags.Ephemeral});
-const key=`advent2026_${userId}`;
-const data=await dbGet("economy",key)||{claimed:{}};
-if(data.claimed?.[today])return interaction.reply({content:"Du hast das heutige Türchen bereits geöffnet.",flags:MessageFlags.Ephemeral});
-const reward=rewards[today-1];
-try{
-if(reward.type==="cookies"){
-eco.balance=(eco.balance||0)+reward.amount;
-if(!eco.userId)eco.userId=userId;
-if(!eco.username)eco.username=interaction.user.username;
-await setEcoData(userId,eco);
-await logTransaction(userId,reward.amount,"plus",`Adventskalender 2026 - Türchen ${today}`);
-}
-if(reward.type==="xp")await addXP(userId,reward.amount,client);
-if(reward.type==="item")await updateInventory(userId,inv=>{inv.items[reward.item]=(inv.items[reward.item]||0)+reward.amount;});
-if(today===24){
-eco.balance=(eco.balance||0)+10000;
-if(!eco.userId)eco.userId=userId;
-if(!eco.username)eco.username=interaction.user.username;
-await setEcoData(userId,eco);
-await logTransaction(userId,10000,"plus","Adventskalender 2026 - Türchen 24");
-await updateInventory(userId,inv=>{inv.items.vip=(inv.items.vip||0)+1;});
-await updateInventory(userId,inv=>{inv.items.christmasCookie=(inv.items.christmasCookie||0)+1;});
-}
-data.claimed=data.claimed||{};
-data.claimed[today]=Date.now();
-await dbSet("economy",key,data);
-await interaction.reply({content:`🎄 Du hast **Türchen ${today}** geöffnet und **${reward.text}** erhalten!${today===24?" Zusätzlich erhältst du 10.000 Kekse, 1x VIP-Rolle (7d) und 1x Weihnachts-Keks 2026.":""}`,flags:MessageFlags.Ephemeral});
-}catch(error){
-console.error("Adventskalender-Fehler:",error);
-if(!interaction.replied&&!interaction.deferred)await interaction.reply({content:"Beim Öffnen des Türchens ist ein Fehler aufgetreten.",flags:MessageFlags.Ephemeral}).catch(noop);
-}
-};
-client.on("messageCreate",messageHandler);
-client.on("interactionCreate",buttonHandler);
-return {messageHandler,buttonHandler};
+  const rewards = [
+    { type: "cookies", amount: 500, text: "500 Kekse" },
+    { type: "xp", amount: 100, text: "100 XP" },
+    { type: "item", item: "charred", amount: 1, text: "1x Verkohlter Keks" },
+    { type: "cookies", amount: 1000, text: "1.000 Kekse" },
+    { type: "item", item: "puffer", amount: 1, text: "1x Counting Puffer" },
+    { type: "xp", amount: 250, text: "250 XP" },
+    { type: "cookies", amount: 2000, text: "2.000 Kekse" },
+    { type: "item", item: "xp30", amount: 1, text: "1x Counting XP Booster (30 Min)" },
+    { type: "cookies", amount: 750, text: "750 Kekse" },
+    { type: "xp", amount: 500, text: "500 XP" },
+    { type: "item", item: "charred", amount: 1, text: "1x Verkohlter Keks" },
+    { type: "cookies", amount: 2500, text: "2.500 Kekse" },
+    { type: "item", item: "xp60", amount: 1, text: "1x Counting XP Booster (60 Min)" },
+    { type: "cookies", amount: 1500, text: "1.500 Kekse" },
+    { type: "xp", amount: 750, text: "750 XP" },
+    { type: "item", item: "giveaway", amount: 1, text: "1x Double Chance Giveaway" },
+    { type: "cookies", amount: 3000, text: "3.000 Kekse" },
+    { type: "item", item: "puffer", amount: 1, text: "1x Counting Puffer" },
+    { type: "xp", amount: 1000, text: "1.000 XP" },
+    { type: "cookies", amount: 2000, text: "2.000 Kekse" },
+    { type: "item", item: "charred", amount: 1, text: "1x Verkohlter Keks" },
+    { type: "cookies", amount: 5000, text: "5.000 Kekse" },
+    { type: "item", item: "xp60", amount: 1, text: "1x Counting XP Booster (60 Min)" },
+    { type: "special", text: "10.000 Kekse, 1x VIP-Rolle (7d), 1x Weihnachts-Keks 2026" }
+  ];
+  const getDay = () => {
+    const parts = new Intl.DateTimeFormat("en-CA", { timeZone: TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+    const values = Object.fromEntries(parts.map(p => [p.type, p.value]));
+    return values.year === "2026" && values.month === "12" ? Number(values.day) : 0;
+  };
+  const buildPanel = (day) => {
+    const getDate = () => {
+      const parts = new Intl.DateTimeFormat("de-DE", { timeZone: TIMEZONE, day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date());
+      return parts;
+    };
+    const formatReward = (i) => {
+      const num = String(i + 1).padStart(2, "0");
+      return i + 1 < day ? `**${num}** | \`${rewards[i].text}\`` : `**${num}** | \`Geschlossen\``;
+    };
+    const first = rewards.slice(0, 12).map((r, i) => formatReward(i)).join("\n");
+    const second = rewards.slice(12, 24).map((r, i) => formatReward(i + 12)).join("\n");
+    const embed = new EmbedBuilder().setColor(EMBED_COLOR).setTitle("🎄 Adventskalender 2026").setDescription(`**Heute:** ${getDate()}`).addFields({ name: "Türchen:", value: first, inline: true }, { name: "\u200B", value: second, inline: true }).setFooter({ text: "Kekse Clan | Weihnachten 2026" });
+    const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("advent2026_claim").setLabel(day >= 1 && day <= 24 ? `Türchen ${day} öffnen` : "Adventskalender öffnen").setStyle(ButtonStyle.Success));
+    return { embeds: [embed], components: [row] };
+  };
+  const panelKey = "advent2026_panel";
+  const panelData = await dbGet("economy", panelKey);
+  if (panelData) {
+    const panelChannel = await client.channels.fetch(panelData.channelId).catch(returnNull);
+    if (panelChannel) {
+      const panelMessage = await panelChannel.messages.fetch(panelData.messageId).catch(returnNull);
+      if (panelMessage) await panelMessage.edit(buildPanel(getDay())).catch(noop);
+    }
+  }
+  const messageHandler = async msg => {
+    if (msg.author.bot || !msg.guild || msg.content.trim() !== "!setup_advent2026") return;
+    const existing = await dbGet("economy", panelKey);
+    if (existing) return msg.reply("Das Adventskalender-Panel wurde bereits erstellt.");
+    const panel = await msg.channel.send(buildPanel(getDay()));
+    await dbSet("economy", panelKey, { channelId: msg.channel.id, messageId: panel.id });
+    await msg.reply("Das Adventskalender-Panel wurde erstellt und gespeichert.");
+  };
+  const buttonHandler = async interaction => {
+    if (!interaction.isButton() || interaction.customId !== "advent2026_claim") return;
+    const today = getDay();
+    const panelInfo = await dbGet("economy", panelKey);
+    if (panelInfo && interaction.message.id === panelInfo.messageId) {
+      await interaction.message.edit(buildPanel(today)).catch(noop);
+    }
+    if (today < 1 || today > 24) return interaction.reply({ content: "Der Adventskalender ist derzeit nicht verfügbar.", flags: MessageFlags.Ephemeral });
+    if (!interaction.guild) return;
+    const userId = interaction.user.id;
+    const member = await interaction.guild.members.fetch(userId).catch(returnNull);
+    if (!member || !member.roles.cache.has(config.roles.economy)) return interaction.reply({ content: "Du benötigst ein registriertes Kekse-Konto, um das Türchen zu öffnen.", flags: MessageFlags.Ephemeral });
+    const eco = await getEcoData(userId);
+    if (!eco || eco.blocked) return interaction.reply({ content: "Dein Konto ist gesperrt oder nicht verfügbar.", flags: MessageFlags.Ephemeral });
+    const key = `advent2026_${userId}`;
+    const data = await dbGet("economy", key) || { claimed: {} };
+    if (data.claimed?.[today]) return interaction.reply({ content: "Du hast das heutige Türchen bereits geöffnet.", flags: MessageFlags.Ephemeral });
+    const reward = rewards[today - 1];
+    try {
+      if (reward.type === "cookies") {
+        eco.balance = (eco.balance || 0) + reward.amount;
+        if (!eco.userId) eco.userId = userId;
+        if (!eco.username) eco.username = interaction.user.username;
+        await setEcoData(userId, eco);
+        await logTransaction(userId, reward.amount, "plus", `Adventskalender 2026 - Türchen ${today}`);
+      }
+      if (reward.type === "xp") await addXP(userId, reward.amount, client);
+      if (reward.type === "item") await updateInventory(userId, inv => { inv.items[reward.item] = (inv.items[reward.item] || 0) + reward.amount; });
+      if (today === 24) {
+        eco.balance = (eco.balance || 0) + 10000;
+        if (!eco.userId) eco.userId = userId;
+        if (!eco.username) eco.username = interaction.user.username;
+        await setEcoData(userId, eco);
+        await logTransaction(userId, 10000, "plus", "Adventskalender 2026 - Türchen 24");
+        await updateInventory(userId, inv => { inv.items.vip = (inv.items.vip || 0) + 1; });
+        await updateInventory(userId, inv => { inv.items.christmasCookie = (inv.items.christmasCookie || 0) + 1; });
+      }
+      data.claimed = data.claimed || {};
+      data.claimed[today] = Date.now();
+      await dbSet("economy", key, data);
+      await interaction.reply({ content: `🎄 Du hast **Türchen ${today}** geöffnet und **${reward.text}** erhalten!${today === 24 ? " Zusätzlich erhältst du 10.000 Kekse, 1x VIP-Rolle (7d) und 1x Weihnachts-Keks 2026." : ""}`, flags: MessageFlags.Ephemeral });
+    } catch (error) {
+      console.error("Adventskalender-Fehler:", error);
+      if (!interaction.replied && !interaction.deferred) await interaction.reply({ content: "Beim Öffnen des Türchens ist ein Fehler aufgetreten.", flags: MessageFlags.Ephemeral }).catch(noop);
+    }
+  };
+  client.on("messageCreate", messageHandler);
+  client.on("interactionCreate", buttonHandler);
+  return { messageHandler, buttonHandler };
 }
 const AUDIT_CONSOLE_TEXT = {
   [AuditLogEvent.ThreadCreate]: (id) => `einen Thread erstellt: <#${id}>`,
@@ -4860,10 +4860,10 @@ function formatClearReport(result, channelId) {
 function sendClearLog(user, channelId, result, userIds, timeframe) {
   const userList = userIds.length
     ? userIds
-        .map(function (id) {
-          return `<@${id}>`;
-        })
-        .join(", ")
+      .map(function (id) {
+        return `<@${id}>`;
+      })
+      .join(", ")
     : "Alle User";
   return sendActionLog(
     user,
@@ -5258,39 +5258,39 @@ export function initRules(client) {
   });
 }
 async function postRules(channel) {
-      const msg = { channel };
-      const defaultRule = new EmbedBuilder()
-        .setColor(EMBED_COLOR)
-        .setAuthor({ name: "Regelwerk" })
-        .setDescription(
-          `# Allgemeine Regeln\n## Respekt und Freundlichkeit\n\n- Sei respektvoll gegenüber anderen. Beleidigungen, Mobbing oder Drohungen werden nicht toleriert.\n\n- Diskutiere sachlich und vermeide provokative Streitigkeiten.\n\n## Keine unangemessene Inhalte\n\n- Sende keine anstößigen, pornografischen, rassistischen oder gewalttätigen Inhalte.\n\n- Verbreite keine illegale Inhalte oder diskutiere über illegale Aktivitäten.\n\n## Spam, Werbung und Links\n\n- Unterlasse Spam jeglicher Art.\n\n- Werbung darf nur in den dafür vorgesehenen Channels gesendet werden.\n\n## Serverlücken\n\n- Die Ausnutzung von Serverlücken ist strengstens untersagt\n\n- Gefundene Lücken müssen per Ticket an die Moderation gemeldet werden.\n\n## Regelverstöße\n\n- Regelverstöße müssen an das Server-Team gemeldet werden.`,
-        );
-      const privacyRule = new EmbedBuilder()
-        .setColor(EMBED_COLOR)
-        .setDescription(
-          `# Privatsphäre und Sicherheit\n## Datenschutz\n\n- Teile nicht deine persönlichen Daten oder die anderer.\n\n- Respektiere die Privatsphäre anderer Mitglieder.\n\n## Keine unerwünschte Kontaktaufnahme\n\n- Sende nicht unaufgefordert Freundschaftsanfragen oder Direktnachrichten an andere.\n\n- Wünsche nach Ruhe sind zu respektieren.`,
-        );
-      const useRule = new EmbedBuilder()
-        .setColor(EMBED_COLOR)
-        .setDescription(
-          `# Server Nutzung und Kommunikation\n## Richtige Kanäle\n\n- Poste wenn möglich in die dafür vorgesehenen Channels.\n\n- Bots dürfen nur in den dafür vorgesehenen Channels genutzt werden.\n\n## Sprache und Ausdruck\n\n- Kommuniziere freundlich, konstruktiv und versuche das Fluchen in Maßen zu halten.\n\n- Deutsch und Englisch sind die eizig erlaubten Sprachen auf diesem Server.\n\n## Verhalten in Voice Channels\n\n- Vermeide störgeräusche.\n\n- Das machen von Audio- und Videoaufnahmen von Voice-Chats ist nur mit der ausdrücklichen Erlaubnis aller Beteiligten erlaubt.\n\n## Rangsystem & XP\n\n- Es zählen nur echte Einladungen/Personen um XP zu erhalten. Das Einladen von 2. Accounts oder Fake Accounts wird anerkannt und ist verboten. Das manipulieren von Einladungen führt zu einen Ausschluss des Rangsystems\n\n- Spamming um schneller XP zu erlangen ist verboten.`,
-        );
-      const channelRule = new EmbedBuilder()
-        .setColor(EMBED_COLOR)
-        .setDescription(
-          `# Channelspezifische Regeln\n## Tickets\n\n- Der Missbrauch von Tickets, wie beispielsweise durch das öffnen ohne Grund ist nicht erlaubt.\n\n- Bot-Fehler sind per Ticket zu melden und nicht in öffentlichen Channels zu diskutieren.\n\n## Counting\n\n- Absichtliches Falschzählen (um andere zu provozieren) ist verboten.\n\n## Giveaways\n\n- Tickets für Giveaways müssen innerhalb von 2 Tagen nach Ende geöffnet werden.\n\n- Der Moderation ist jederzeit das Recht vorbehalten, einen Gewinn aufgrund mangelnder Angaben oder einem geöffneten Ticket in falscher Kategorie, zurückzuhalten oder zu verwähren.\n\n- Im Fall, dass der Nutzer auf einem Server gebannt ist, für den das Giveaway ist, darf am Giveaway nicht teilgenommen werden.\n\n- Mitglieder mit einer Konto-Sperre dürfen nicht an Giveaways teilnehmen, die ein aktives Konto voraussetzen.\n\n## Vorschläge\n\n- Verbesserungsvorschläge für Bot und Server sind im Vorschläge-Forum einzureichen.`,
-        );
-      const modRule = new EmbedBuilder()
-        .setColor(EMBED_COLOR)
-        .setDescription(
-          `# Moderation und Konsequenzen\n## Verhalten gegenüber Moderatoren\n\n- Entscheidungen der Moderation sind zu respektieren. Bei Problemen mit Entscheidungen ist ein Ticket zu erstellen.\n\n- Den Anweisungen der Moderation ist Folge zu leisten.\n\n- Ein Administrator zu pingen, ist nur in Sonderfällen erlaubt. Kleinere Anliegen gehen an die Moderation.\n\n## Discord Nutzerbedingungen\n\n- Die offiziellen Discord Richtlinien und Nutzerbedingungen müssen zu jeder Zeit eingehalten werden.\n\n- https://discord.com/terms\n\n## Konsequenzen bei Verstößen\n\n- Bei Verstößen können Verwarnungen, temporäre oder permanente Sperren verhangen werden.\n\n- Moderatoren dürfen jederzeit Inhalte entfernen, die gegen Regeln verstoßen.\n\n- Administratoren ist jederzeit das Recht vorbehalten, Nutzer auch ohne Angabe eines Grundes zu verwarnen, zu sperren oder anderweitig zu bestrafen.\n\n## Verarbeitung und Schutz von Daten\n\n- Bei der Nutzung unseres Discord-Servers und seiner Funktionen werden personenbezogene Daten verarbeitet und teilweise gespeichert. Dies ist für den Betrieb, die Verwaltung und die Sicherheit des Servers erforderlich. Weitere Informationen zu den verarbeiteten Daten, deren Speicherdauer und den Betroffenenrechten findest du in unserer [Datenschutzerklärung](https://kekse-bot.de/datenschutz).`,
-        );
-      console.log(`Send: [Rules]`);
-      msg.channel
-        .send({
-          embeds: [defaultRule, privacyRule, useRule, channelRule, modRule],
-        })
-        .catch(noop);
+  const msg = { channel };
+  const defaultRule = new EmbedBuilder()
+    .setColor(EMBED_COLOR)
+    .setAuthor({ name: "Regelwerk" })
+    .setDescription(
+      `# Allgemeine Regeln\n## Respekt und Freundlichkeit\n\n- Sei respektvoll gegenüber anderen. Beleidigungen, Mobbing oder Drohungen werden nicht toleriert.\n\n- Diskutiere sachlich und vermeide provokative Streitigkeiten.\n\n## Keine unangemessene Inhalte\n\n- Sende keine anstößigen, pornografischen, rassistischen oder gewalttätigen Inhalte.\n\n- Verbreite keine illegale Inhalte oder diskutiere über illegale Aktivitäten.\n\n## Spam, Werbung und Links\n\n- Unterlasse Spam jeglicher Art.\n\n- Werbung darf nur in den dafür vorgesehenen Channels gesendet werden.\n\n## Serverlücken\n\n- Die Ausnutzung von Serverlücken ist strengstens untersagt\n\n- Gefundene Lücken müssen per Ticket an die Moderation gemeldet werden.\n\n## Regelverstöße\n\n- Regelverstöße müssen an das Server-Team gemeldet werden.`,
+    );
+  const privacyRule = new EmbedBuilder()
+    .setColor(EMBED_COLOR)
+    .setDescription(
+      `# Privatsphäre und Sicherheit\n## Datenschutz\n\n- Teile nicht deine persönlichen Daten oder die anderer.\n\n- Respektiere die Privatsphäre anderer Mitglieder.\n\n## Keine unerwünschte Kontaktaufnahme\n\n- Sende nicht unaufgefordert Freundschaftsanfragen oder Direktnachrichten an andere.\n\n- Wünsche nach Ruhe sind zu respektieren.`,
+    );
+  const useRule = new EmbedBuilder()
+    .setColor(EMBED_COLOR)
+    .setDescription(
+      `# Server Nutzung und Kommunikation\n## Richtige Kanäle\n\n- Poste wenn möglich in die dafür vorgesehenen Channels.\n\n- Bots dürfen nur in den dafür vorgesehenen Channels genutzt werden.\n\n## Sprache und Ausdruck\n\n- Kommuniziere freundlich, konstruktiv und versuche das Fluchen in Maßen zu halten.\n\n- Deutsch und Englisch sind die eizig erlaubten Sprachen auf diesem Server.\n\n## Verhalten in Voice Channels\n\n- Vermeide störgeräusche.\n\n- Das machen von Audio- und Videoaufnahmen von Voice-Chats ist nur mit der ausdrücklichen Erlaubnis aller Beteiligten erlaubt.\n\n## Rangsystem & XP\n\n- Es zählen nur echte Einladungen/Personen um XP zu erhalten. Das Einladen von 2. Accounts oder Fake Accounts wird anerkannt und ist verboten. Das manipulieren von Einladungen führt zu einen Ausschluss des Rangsystems\n\n- Spamming um schneller XP zu erlangen ist verboten.`,
+    );
+  const channelRule = new EmbedBuilder()
+    .setColor(EMBED_COLOR)
+    .setDescription(
+      `# Channelspezifische Regeln\n## Tickets\n\n- Der Missbrauch von Tickets, wie beispielsweise durch das öffnen ohne Grund ist nicht erlaubt.\n\n- Bot-Fehler sind per Ticket zu melden und nicht in öffentlichen Channels zu diskutieren.\n\n## Counting\n\n- Absichtliches Falschzählen (um andere zu provozieren) ist verboten.\n\n## Giveaways\n\n- Tickets für Giveaways müssen innerhalb von 2 Tagen nach Ende geöffnet werden.\n\n- Der Moderation ist jederzeit das Recht vorbehalten, einen Gewinn aufgrund mangelnder Angaben oder einem geöffneten Ticket in falscher Kategorie, zurückzuhalten oder zu verwähren.\n\n- Im Fall, dass der Nutzer auf einem Server gebannt ist, für den das Giveaway ist, darf am Giveaway nicht teilgenommen werden.\n\n- Mitglieder mit einer Konto-Sperre dürfen nicht an Giveaways teilnehmen, die ein aktives Konto voraussetzen.\n\n## Vorschläge\n\n- Verbesserungsvorschläge für Bot und Server sind im Vorschläge-Forum einzureichen.`,
+    );
+  const modRule = new EmbedBuilder()
+    .setColor(EMBED_COLOR)
+    .setDescription(
+      `# Moderation und Konsequenzen\n## Verhalten gegenüber Moderatoren\n\n- Entscheidungen der Moderation sind zu respektieren. Bei Problemen mit Entscheidungen ist ein Ticket zu erstellen.\n\n- Den Anweisungen der Moderation ist Folge zu leisten.\n\n- Ein Administrator zu pingen, ist nur in Sonderfällen erlaubt. Kleinere Anliegen gehen an die Moderation.\n\n## Discord Nutzerbedingungen\n\n- Die offiziellen Discord Richtlinien und Nutzerbedingungen müssen zu jeder Zeit eingehalten werden.\n\n- https://discord.com/terms\n\n## Konsequenzen bei Verstößen\n\n- Bei Verstößen können Verwarnungen, temporäre oder permanente Sperren verhangen werden.\n\n- Moderatoren dürfen jederzeit Inhalte entfernen, die gegen Regeln verstoßen.\n\n- Administratoren ist jederzeit das Recht vorbehalten, Nutzer auch ohne Angabe eines Grundes zu verwarnen, zu sperren oder anderweitig zu bestrafen.\n\n## Verarbeitung und Schutz von Daten\n\n- Bei der Nutzung unseres Discord-Servers und seiner Funktionen werden personenbezogene Daten verarbeitet und teilweise gespeichert. Dies ist für den Betrieb, die Verwaltung und die Sicherheit des Servers erforderlich. Weitere Informationen zu den verarbeiteten Daten, deren Speicherdauer und den Betroffenenrechten findest du in unserer [Datenschutzerklärung](https://kekse-bot.de/datenschutz).`,
+    );
+  console.log(`Send: [Rules]`);
+  msg.channel
+    .send({
+      embeds: [defaultRule, privacyRule, useRule, channelRule, modRule],
+    })
+    .catch(noop);
 }
 function initReminder(client) {
   async function checkReminders() {
@@ -5475,7 +5475,7 @@ export async function initCounting(client) {
         .setTitle(":trophy: Top 10 Counter")
         .setDescription(
           sorted.map(([id, s], i) => `${i + 1}. <@${id}> • ${s}`).join("\n") ||
-            "Keine Daten",
+          "Keine Daten",
         )
         .setColor(EMBED_COLOR)
         .setFooter({ text: "Kekse Clan" });
@@ -6158,10 +6158,10 @@ async function endGiveaway(client, msg, data, logFunc) {
   const winners = pickWinners(rafflePool, data.winnerCount, []);
   const winnerMentions = winners.length
     ? winners
-        .map(function (id) {
-          return `<@${id}>`;
-        })
-        .join(", ")
+      .map(function (id) {
+        return `<@${id}>`;
+      })
+      .join(", ")
     : "Niemand";
   const endEmbed = EmbedBuilder.from(msg.embeds[0])
     .setTitle(`:confetti_ball: Giveaway beendet: ${data.price}`)
@@ -6750,11 +6750,11 @@ export function initBugReport(client) {
       .setTitle("Bug Report")
       .setDescription(
         `**Anzeigename:** ${msg.member.displayName}\n` +
-          `**Username:** ${msg.author.username}\n` +
-          `**User-ID:** \`${msg.author.id}\`\n` +
-          `**Account:** ${hasAccount ? "Ja" : "Nein"}\n` +
-          `**Kanal:** ${msg.channel} (\`${msg.channel.id}\`)\n` +
-          `**Zeit:** <t:${Math.floor(msg.createdTimestamp / 1000)}:F>`,
+        `**Username:** ${msg.author.username}\n` +
+        `**User-ID:** \`${msg.author.id}\`\n` +
+        `**Account:** ${hasAccount ? "Ja" : "Nein"}\n` +
+        `**Kanal:** ${msg.channel} (\`${msg.channel.id}\`)\n` +
+        `**Zeit:** <t:${Math.floor(msg.createdTimestamp / 1000)}:F>`,
       )
       .addFields(
         {
@@ -6774,8 +6774,8 @@ export function initBugReport(client) {
       .catch(returnNull);
     const sent = admin
       ? await admin
-          .send({ embeds: [embed] })
-          .then(returnTrue, returnFalse)
+        .send({ embeds: [embed] })
+        .then(returnTrue, returnFalse)
       : false;
     if (!sent) {
       bugReportCooldown.delete(msg.author.id);
@@ -7402,12 +7402,12 @@ export function initReactions(client) {
       try {
         await message.channel.send("<a:pingeveryone:1453800508329558218>");
         console.log(`<@${message.author.id}> hat @everyone gepingt :/`);
-      } catch {}
+      } catch { }
     } else if (message.mentions.has(client.user.id)) {
       try {
         await message.channel.send("<:ping:1453799622303813714>");
         console.log(`<@${message.author.id}> hat den Bot gepingt`);
-      } catch {}
+      } catch { }
     }
   });
 }
@@ -8083,7 +8083,7 @@ export function initVoiceChannels(client) {
             `**Kanal:** \`${channelName}\``,
           );
         }
-      } catch (err) {}
+      } catch (err) { }
     }
   });
 }
@@ -8321,8 +8321,8 @@ const getHelpData = {
       .setTitle("Hilfemenü")
       .setDescription(
         "Willkommen im Hilfemenü! Klicke auf die Buttons unten, um zwischen den Kategorien zu wechseln.\n\n" +
-          `Falls du ein Supportanliegen hast, einen Gewinn abholen möchtest (Giveaway oder Event) oder dich für den Clan bewerben willst, erstelle bitte ein Ticket in <#${config.channels.ticket}>.\n\n` +
-          "Mit etwas Glück erscheint in öffentlichen Kanälen ein **goldener Keks**. Wer ihn zuerst einsammelt, erhält Kekse.",
+        `Falls du ein Supportanliegen hast, einen Gewinn abholen möchtest (Giveaway oder Event) oder dich für den Clan bewerben willst, erstelle bitte ein Ticket in <#${config.channels.ticket}>.\n\n` +
+        "Mit etwas Glück erscheint in öffentlichen Kanälen ein **goldener Keks**. Wer ihn zuerst einsammelt, erhält Kekse.",
       )
       .setColor(EMBED_COLOR);
   },
@@ -8376,29 +8376,29 @@ const getHelpData = {
       .setColor(EMBED_COLOR)
       .setDescription(
         "`!bank` (`/bank status`) - Zeige deinen aktuellen Kontostand an\n" +
-          "`!bank create` (`/bank create`) - Eröffne ein neues Bankkonto\n" +
-          "`!bank help` (`/bank help`) - Zeige Hilfe zum Bank-System\n" +
-          "`!bank pay @User x` (`/bank pay`) - Überweise einem anderen Nutzer Kekse\n" +
-          "`!bank payall x` - Überweise jedem aktiven Konto x Kekse von deinem Konto\n" +
-          "`!bugreport <Beschreibung>` - Melde einen Fehler an einen Systemadministrator\n" +
-          "`!casino` (`/casino`) - Zeige existierende Spiele im Casino\n" +
-          "`!casino blackjack x` (`/blackjack`) - Starte ein Spiel Blackjack\n" +
-          "`!casino coinflip x` (`/coinflip`) - Spiel Coinflip gegen das Haus\n" +
-          "`!casino crash x` (`/crash`) - Starte einen Crash\n" +
-          "`!casino highlow x` (`/highlow`) - Starte ein Highlow-Kartenspiel\n" +
-          "`!casino jackpot x` (`/jackpot`) - Kaufe Tickets für den Jackpot\n" +
-          "`!casino roulette x` (`/roulette`) - Setze Kekse am Roulette-Tisch\n" +
-          "`!casino slot x` (`/slot`) - Drehe an der Slotmaschine\n" +
-          "`!help` (`/help`) - Öffnet dieses Hilfemenü\n" +
-          "`!leaderboard` (`/leaderboard`) - Zeigt die Top 5 der reichsten User\n" +
-          "`!remind` (`/remind`) - Erstelle eine Erinnerung für dich\n" +
-          "`!top` (`/top`) - Zeige serverweite Bestenliste im Counting\n" +
-          "`!coinflip @User x` - Fordert einen Spieler zu Coinflip heraus\n" +
-          "`!ssp @User x` - Fordert einen Spieler zu Schere-Stein-Papier heraus\n" +
-          "`!steal` (`/steal`) - Klaue einmal täglich 1-100 Kekse von einem zufälligen Mitglied (ein Verkohlter Keks schützt davor)\n" +
-          "`!inventory` - Zeigt dein Inventar an und löst gekaufte Items ein\n" +
-          "`!daily` - Hole deine täglichen Kekse ab\n" +
-          "`!streak` - Zeigt deine Daily-Streak an",
+        "`!bank create` (`/bank create`) - Eröffne ein neues Bankkonto\n" +
+        "`!bank help` (`/bank help`) - Zeige Hilfe zum Bank-System\n" +
+        "`!bank pay @User x` (`/bank pay`) - Überweise einem anderen Nutzer Kekse\n" +
+        "`!bank payall x` - Überweise jedem aktiven Konto x Kekse von deinem Konto\n" +
+        "`!bugreport <Beschreibung>` - Melde einen Fehler an einen Systemadministrator\n" +
+        "`!casino` (`/casino`) - Zeige existierende Spiele im Casino\n" +
+        "`!casino blackjack x` (`/blackjack`) - Starte ein Spiel Blackjack\n" +
+        "`!casino coinflip x` (`/coinflip`) - Spiel Coinflip gegen das Haus\n" +
+        "`!casino crash x` (`/crash`) - Starte einen Crash\n" +
+        "`!casino highlow x` (`/highlow`) - Starte ein Highlow-Kartenspiel\n" +
+        "`!casino jackpot x` (`/jackpot`) - Kaufe Tickets für den Jackpot\n" +
+        "`!casino roulette x` (`/roulette`) - Setze Kekse am Roulette-Tisch\n" +
+        "`!casino slot x` (`/slot`) - Drehe an der Slotmaschine\n" +
+        "`!help` (`/help`) - Öffnet dieses Hilfemenü\n" +
+        "`!leaderboard` (`/leaderboard`) - Zeigt die Top 5 der reichsten User\n" +
+        "`!remind` (`/remind`) - Erstelle eine Erinnerung für dich\n" +
+        "`!top` (`/top`) - Zeige serverweite Bestenliste im Counting\n" +
+        "`!coinflip @User x` - Fordert einen Spieler zu Coinflip heraus\n" +
+        "`!ssp @User x` - Fordert einen Spieler zu Schere-Stein-Papier heraus\n" +
+        "`!steal` (`/steal`) - Klaue einmal täglich 1-100 Kekse von einem zufälligen Mitglied (ein Verkohlter Keks schützt davor)\n" +
+        "`!inventory` - Zeigt dein Inventar an und löst gekaufte Items ein\n" +
+        "`!daily` - Hole deine täglichen Kekse ab\n" +
+        "`!streak` - Zeigt deine Daily-Streak an",
       );
   },
   getChannelsEmbed: () => {
@@ -8407,16 +8407,16 @@ const getHelpData = {
       .setColor(EMBED_COLOR)
       .setDescription(
         `<#${config.channels.rules}> Hier findest du das offizielle Regelwerk des Servers.\n` +
-          `<#${config.channels.news}> Wichtige Neuigkeiten und Ankündigungen werden hier geteilt.\n` +
-          `<#${config.channels.changelog}> Technische Änderungen und Bot-Updates werden hier aufgelistet.\n` +
-          `<#${config.channels.giveaways}> Hier finden regelmäßige Giveaways statt.\n` +
-          `<#${config.channels.events}> Hier werden Events angekündigt\n` +
-          `<#${config.channels.werbung}> In diesem Kanal darfst du deine eigenen Projekte bewerben.\n` +
-          `<#${config.channels.counting}> Der Kanal für das Counting Spiel\n` +
-          `<#${config.channels.daily}> Hier kannst du dir deine täglichen Kekse abholen. Je höher die Streak, desto mehr bekommst du.\n` +
-          `<#${config.channels.casino}> Der Bereich für alle Casino-Spiele und Wetten.\n` +
-          `<#${config.channels.shop}> Tausche deine Kekse gegen Booster, doppelte Giveaway Chance, Rang-Upgrades oder einen Verkohlten Keks ein. Gekaufte Items löst du mit \`!inventory\` ein.\n` +
-          `<#${config.channels.ticket}> Hier kannst du Tickets für Support, Gewinne oder Bewerbungen erstellen.`,
+        `<#${config.channels.news}> Wichtige Neuigkeiten und Ankündigungen werden hier geteilt.\n` +
+        `<#${config.channels.changelog}> Technische Änderungen und Bot-Updates werden hier aufgelistet.\n` +
+        `<#${config.channels.giveaways}> Hier finden regelmäßige Giveaways statt.\n` +
+        `<#${config.channels.events}> Hier werden Events angekündigt\n` +
+        `<#${config.channels.werbung}> In diesem Kanal darfst du deine eigenen Projekte bewerben.\n` +
+        `<#${config.channels.counting}> Der Kanal für das Counting Spiel\n` +
+        `<#${config.channels.daily}> Hier kannst du dir deine täglichen Kekse abholen. Je höher die Streak, desto mehr bekommst du.\n` +
+        `<#${config.channels.casino}> Der Bereich für alle Casino-Spiele und Wetten.\n` +
+        `<#${config.channels.shop}> Tausche deine Kekse gegen Booster, doppelte Giveaway Chance, Rang-Upgrades oder einen Verkohlten Keks ein. Gekaufte Items löst du mit \`!inventory\` ein.\n` +
+        `<#${config.channels.ticket}> Hier kannst du Tickets für Support, Gewinne oder Bewerbungen erstellen.`,
       );
   },
 };
@@ -9180,10 +9180,10 @@ app.get("/api/logs", requireDashboardAuth, async function (req, res) {
     const merged =
       day === today
         ? entries
-            .concat(getSessionLines(req.dashboardUser))
-            .sort(function (a, b) {
-              return a.t - b.t;
-            })
+          .concat(getSessionLines(req.dashboardUser))
+          .sort(function (a, b) {
+            return a.t - b.t;
+          })
         : entries;
     const logs = merged.slice(day === today ? -500 : -2000);
     const guild =
@@ -9243,9 +9243,9 @@ app.get("/api/stats", requireDashboardAuth, async (req, res) => {
         now: client.ws.ping || globalBotStats.pingNow || 0,
         avg: dbPingHistory.length
           ? Math.round(
-              dbPingHistory.reduce((sum, p) => sum + p.y, 0) /
-                dbPingHistory.length,
-            )
+            dbPingHistory.reduce((sum, p) => sum + p.y, 0) /
+            dbPingHistory.length,
+          )
           : client.ws.ping || 0,
         max: globalBotStats.pingMaximum || client.ws.ping || 0,
         history: dbPingHistory,
@@ -9742,7 +9742,7 @@ app.post(
         !challenge ||
         challenge.purpose !== "stepup" ||
         dashboardKey(challenge.username) !==
-          dashboardKey(req.dashboardUser.username) ||
+        dashboardKey(req.dashboardUser.username) ||
         challenge.expiresAt <= Date.now()
       ) {
         return res
@@ -9770,7 +9770,7 @@ app.post(
         challenge.purpose !== "stepup" ||
         !challenge.verified ||
         dashboardKey(challenge.username) !==
-          dashboardKey(req.dashboardUser.username) ||
+        dashboardKey(req.dashboardUser.username) ||
         challenge.expiresAt <= Date.now()
       ) {
         return res
@@ -9825,187 +9825,187 @@ app.post(
   },
 );
 async function usersActionHandler(req, res) {
-    try {
-      const { userId, action, amount, reason, duration, index } =
-        req.body || {};
-      const level = req.dashboardUser.level;
-      if (!level) return res.status(401).json({ error: "Ungültiger Token" });
-      const neededRank = ACTION_MIN_LEVEL[action];
-      if (!neededRank)
-        return res.status(400).json({ error: "Unbekannte Aktion" });
-      if (!req.skipMinLevel && (DASHBOARD_RANKS[level] || 0) < neededRank)
-        return res
-          .status(403)
-          .json({ error: "Dafür fehlt dir die Berechtigung." });
-      if (!/^\d{17,20}$/.test(String(userId)))
-        return res.status(400).json({ error: "Ungültige User-ID" });
-      const guild = client.guilds.cache.get(GUILD_ID);
-      if (!guild)
-        return res.status(503).json({ error: "Server nicht verfügbar" });
-      const fail = (m) => {
-        throw new Error(m);
-      };
-      const member = await guild.members.fetch(userId).catch(returnNull);
-      const needMember = () => member || fail("User ist nicht auf dem Server.");
-      const needAccount = async () => {
-        const d = await getEcoData(userId);
-        if (!d || !d.username) fail("Der User hat kein Bankkonto.");
-        return d;
-      };
-      const val = parseInt(amount);
-      const note =
-        (reason && String(reason).trim().slice(0, 200)) || "Kein Grund";
-      let info = "";
-      if (["timeout", "kick", "ban"].includes(action)) {
-        const actorRank = DASHBOARD_RANKS[level] || 0;
-        if (
-          actorRank < DASHBOARD_RANKS.super &&
-          (await dashboardLevelOfDiscordId(userId)) >= actorRank
-        ) {
-          fail(
-            "Nutzer mit gleicher oder höherer Dashboard-Berechtigung können nicht bestraft werden.",
-          );
-        }
-        const targetRank = getRankIndex(guild, userId, member);
-        if (
-          actorRank < DASHBOARD_RANKS.super &&
-          targetRank >= (level === "mod" ? 3 : 4)
-        ) {
-          fail(
-            "Dieses Mitglied kann mit deiner Berechtigung nicht bestraft werden.",
-          );
-        }
+  try {
+    const { userId, action, amount, reason, duration, index } =
+      req.body || {};
+    const level = req.dashboardUser.level;
+    if (!level) return res.status(401).json({ error: "Ungültiger Token" });
+    const neededRank = ACTION_MIN_LEVEL[action];
+    if (!neededRank)
+      return res.status(400).json({ error: "Unbekannte Aktion" });
+    if (!req.skipMinLevel && (DASHBOARD_RANKS[level] || 0) < neededRank)
+      return res
+        .status(403)
+        .json({ error: "Dafür fehlt dir die Berechtigung." });
+    if (!/^\d{17,20}$/.test(String(userId)))
+      return res.status(400).json({ error: "Ungültige User-ID" });
+    const guild = client.guilds.cache.get(GUILD_ID);
+    if (!guild)
+      return res.status(503).json({ error: "Server nicht verfügbar" });
+    const fail = (m) => {
+      throw new Error(m);
+    };
+    const member = await guild.members.fetch(userId).catch(returnNull);
+    const needMember = () => member || fail("User ist nicht auf dem Server.");
+    const needAccount = async () => {
+      const d = await getEcoData(userId);
+      if (!d || !d.username) fail("Der User hat kein Bankkonto.");
+      return d;
+    };
+    const val = parseInt(amount);
+    const note =
+      (reason && String(reason).trim().slice(0, 200)) || "Kein Grund";
+    let info = "";
+    if (["timeout", "kick", "ban"].includes(action)) {
+      const actorRank = DASHBOARD_RANKS[level] || 0;
+      if (
+        actorRank < DASHBOARD_RANKS.super &&
+        (await dashboardLevelOfDiscordId(userId)) >= actorRank
+      ) {
+        fail(
+          "Nutzer mit gleicher oder höherer Dashboard-Berechtigung können nicht bestraft werden.",
+        );
       }
-      switch (action) {
-        case "promote-user":
-          info = await clanChange(client, needMember(), "promote");
-          break;
-        case "demote-user":
-          info = await clanChange(client, needMember(), "demote");
-          break;
-        case "clan-kick":
-          info = await clanChange(client, needMember(), "kick");
-          break;
-        case "promote-rang":
-        case "demote-rang": {
-          const d = await getXpData(userId);
-          const cur = d.rang !== undefined ? d.rang : 0;
-          const next = cur + (action === "promote-rang" ? 1 : -1);
-          if (next < 0 || next >= ROLES_TIERS.length)
-            fail("Kein weiterer Rang möglich.");
-          await setXpData(userId, { rang: next, xp: 0 });
-          await applyTierRole(userId, next, client);
-          info = `Rang: ${ROLES_TIERS[next].name} (XP auf 0 gesetzt)`;
-          break;
-        }
-        case "add-xp":
-          if (isNaN(val) || val <= 0) fail("Ungültige Menge");
-          await addXP(userId, val, client);
-          info = `+${val} XP`;
-          break;
-        case "remove-xp":
-          if (isNaN(val) || val <= 0) fail("Ungültige Menge");
-          await removeXP(userId, val, client);
-          info = `-${val} XP`;
-          break;
-        case "add-kekse":
-        case "remove-kekse": {
-          if (isNaN(val) || val <= 0) fail("Ungültige Menge");
-          const d = await needAccount();
-          if (action === "add-kekse") {
-            d.balance = (d.balance || 0) + val;
-            await logTransaction(userId, val, "plus", "Dashboard Gutschrift");
-          } else {
-            d.balance = Math.max(0, (d.balance || 0) - val);
-            await logTransaction(userId, val, "minus", "Dashboard Abzug");
-          }
-          await setEcoData(userId, d);
-          info = `${action === "add-kekse" ? "+" : "-"}${val} Kekse`;
-          break;
-        }
-        case "purge-data":
-          if (getRankIndex(guild, userId, member) >= 4)
-            fail(
-              "Admins und der Systemadministrator können nicht zurückgesetzt werden.",
-            );
-          info = await purgeUserData(userId, { guild, member });
-          statsCache.time = 0;
-          break;
-        case "toggle-block": {
-          const d = await needAccount();
-          d.blocked = !d.blocked;
-          await logTransaction(
-            userId,
-            0,
-            "neutral",
-            `Konto durch Dashboard ${d.blocked ? "gesperrt" : "entsperrt"}`,
-          );
-          await setEcoData(userId, d);
-          info = d.blocked ? "Konto gesperrt" : "Konto entsperrt";
-          break;
-        }
-        case "timeout": {
-          const ms = parseDuration(String(duration || ""));
-          if (!ms) fail("Ungültige Dauer (z.B. 10m, 2h, 1d)");
-          if (ms > 28 * 86400000) fail("Maximal 28 Tage möglich");
-          await needMember().timeout(ms, note);
-          info = `Timeout ${duration} | ${note}`;
-          break;
-        }
-        case "untimeout":
-          await needMember().timeout(null, note);
-          info = note;
-          break;
-        case "kick":
-          await needMember().kick(note);
-          info = note;
-          break;
-        case "ban":
-          await guild.members.ban(userId, { reason: note });
-          banCache.time = 0;
-          info = note;
-          break;
-        case "unban":
-          await guild.members.unban(userId, note);
-          banCache.time = 0;
-          info = note;
-          break;
-        case "warn": {
-          const md = await getMData("moderation");
-          md.warns ??= {};
-          (md.warns[userId] ??= []).push({
-            reason: note,
-            by: client.user.id,
-            date: Date.now(),
-            via: "dashboard",
-          });
-          await setMData("moderation", md);
-          info = `${note} (Gesamt: ${md.warns[userId].length})`;
-          break;
-        }
-        case "unwarn": {
-          const md = await getMData("moderation");
-          const list = md.warns?.[userId] || [];
-          if (!list.length) fail("Keine Warnungen vorhanden.");
-          const idx = index ? parseInt(index) - 1 : list.length - 1;
-          if (!list[idx]) fail("Ungültige Warn-Nummer.");
-          const removed = list.splice(idx, 1)[0];
-          await setMData("moderation", md);
-          info = `Entfernt: ${removed.reason}`;
-          break;
-        }
+      const targetRank = getRankIndex(guild, userId, member);
+      if (
+        actorRank < DASHBOARD_RANKS.super &&
+        targetRank >= (level === "mod" ? 3 : 4)
+      ) {
+        fail(
+          "Dieses Mitglied kann mit deiner Berechtigung nicht bestraft werden.",
+        );
       }
-      await logDashboardAction(req.dashboardUser, action, userId, {
-        info,
-        note,
-        amount: val,
-        duration,
-      });
-      statsCache.time = 0;
-      res.json({ success: true, message: info });
-    } catch (error) {
-      res.status(400).json({ error: error.message });
     }
+    switch (action) {
+      case "promote-user":
+        info = await clanChange(client, needMember(), "promote");
+        break;
+      case "demote-user":
+        info = await clanChange(client, needMember(), "demote");
+        break;
+      case "clan-kick":
+        info = await clanChange(client, needMember(), "kick");
+        break;
+      case "promote-rang":
+      case "demote-rang": {
+        const d = await getXpData(userId);
+        const cur = d.rang !== undefined ? d.rang : 0;
+        const next = cur + (action === "promote-rang" ? 1 : -1);
+        if (next < 0 || next >= ROLES_TIERS.length)
+          fail("Kein weiterer Rang möglich.");
+        await setXpData(userId, { rang: next, xp: 0 });
+        await applyTierRole(userId, next, client);
+        info = `Rang: ${ROLES_TIERS[next].name} (XP auf 0 gesetzt)`;
+        break;
+      }
+      case "add-xp":
+        if (isNaN(val) || val <= 0) fail("Ungültige Menge");
+        await addXP(userId, val, client);
+        info = `+${val} XP`;
+        break;
+      case "remove-xp":
+        if (isNaN(val) || val <= 0) fail("Ungültige Menge");
+        await removeXP(userId, val, client);
+        info = `-${val} XP`;
+        break;
+      case "add-kekse":
+      case "remove-kekse": {
+        if (isNaN(val) || val <= 0) fail("Ungültige Menge");
+        const d = await needAccount();
+        if (action === "add-kekse") {
+          d.balance = (d.balance || 0) + val;
+          await logTransaction(userId, val, "plus", "Dashboard Gutschrift");
+        } else {
+          d.balance = Math.max(0, (d.balance || 0) - val);
+          await logTransaction(userId, val, "minus", "Dashboard Abzug");
+        }
+        await setEcoData(userId, d);
+        info = `${action === "add-kekse" ? "+" : "-"}${val} Kekse`;
+        break;
+      }
+      case "purge-data":
+        if (getRankIndex(guild, userId, member) >= 4)
+          fail(
+            "Admins und der Systemadministrator können nicht zurückgesetzt werden.",
+          );
+        info = await purgeUserData(userId, { guild, member });
+        statsCache.time = 0;
+        break;
+      case "toggle-block": {
+        const d = await needAccount();
+        d.blocked = !d.blocked;
+        await logTransaction(
+          userId,
+          0,
+          "neutral",
+          `Konto durch Dashboard ${d.blocked ? "gesperrt" : "entsperrt"}`,
+        );
+        await setEcoData(userId, d);
+        info = d.blocked ? "Konto gesperrt" : "Konto entsperrt";
+        break;
+      }
+      case "timeout": {
+        const ms = parseDuration(String(duration || ""));
+        if (!ms) fail("Ungültige Dauer (z.B. 10m, 2h, 1d)");
+        if (ms > 28 * 86400000) fail("Maximal 28 Tage möglich");
+        await needMember().timeout(ms, note);
+        info = `Timeout ${duration} | ${note}`;
+        break;
+      }
+      case "untimeout":
+        await needMember().timeout(null, note);
+        info = note;
+        break;
+      case "kick":
+        await needMember().kick(note);
+        info = note;
+        break;
+      case "ban":
+        await guild.members.ban(userId, { reason: note });
+        banCache.time = 0;
+        info = note;
+        break;
+      case "unban":
+        await guild.members.unban(userId, note);
+        banCache.time = 0;
+        info = note;
+        break;
+      case "warn": {
+        const md = await getMData("moderation");
+        md.warns ??= {};
+        (md.warns[userId] ??= []).push({
+          reason: note,
+          by: client.user.id,
+          date: Date.now(),
+          via: "dashboard",
+        });
+        await setMData("moderation", md);
+        info = `${note} (Gesamt: ${md.warns[userId].length})`;
+        break;
+      }
+      case "unwarn": {
+        const md = await getMData("moderation");
+        const list = md.warns?.[userId] || [];
+        if (!list.length) fail("Keine Warnungen vorhanden.");
+        const idx = index ? parseInt(index) - 1 : list.length - 1;
+        if (!list[idx]) fail("Ungültige Warn-Nummer.");
+        const removed = list.splice(idx, 1)[0];
+        await setMData("moderation", md);
+        info = `Entfernt: ${removed.reason}`;
+        break;
+      }
+    }
+    await logDashboardAction(req.dashboardUser, action, userId, {
+      info,
+      note,
+      amount: val,
+      duration,
+    });
+    statsCache.time = 0;
+    res.json({ success: true, message: info });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
 }
 app.post(
   "/api/users/action",
@@ -11570,7 +11570,7 @@ async function checkShopExpirations() {
   const guild = client.guilds.cache.get(GUILD_ID);
   if (!guild) return;
   const now = Date.now();
-	const current = (await dbGet("shop", "expirations", true)) || {};
+  const current = (await dbGet("shop", "expirations", true)) || {};
   const due = Object.entries(current).filter(function ([key, entry]) {
     return entry.expiresAt <= now;
   });
@@ -11618,8 +11618,8 @@ async function purgeUserData(userId, options) {
   }
   const names = await collectUserNames(userId, member);
   const parts = [];
-  if (await deleteStorageKeys("economy", [userId, "tx_" + userId]))  
-  if (await deleteStorageKeys("economy", [userId, "tx_" + userId, "inv_" + userId])) parts.push("Konto und Transaktionen");
+  if (await deleteStorageKeys("economy", [userId, "tx_" + userId]))
+    if (await deleteStorageKeys("economy", [userId, "tx_" + userId, "inv_" + userId])) parts.push("Konto und Transaktionen");
   if (await deleteStorageKeys("xp", [userId])) parts.push("XP und Rang");
   if (await purgeInviteData(userId)) parts.push("Einladungsdaten");
   if (await purgeCountingData(userId, guild)) parts.push("Counting-Stand");
@@ -12857,7 +12857,7 @@ async function handleSlashCommand(interaction) {
       `<@${user.id}> hat <@${targetUser.id}> von der Erstellung von Tickets ausgeschlossen`,
     );
     await interaction.reply({
-      content: `✅ <@${targetUser.id}> wurde für ${days} Tage gesperrt.`,
+      content: `<@${targetUser.id}> wurde für ${days} Tage gesperrt.`,
       flags: [MessageFlags.Ephemeral],
     });
   }
@@ -12892,7 +12892,7 @@ async function handleSlashCommand(interaction) {
         name: user.username,
         iconURL: user.displayAvatarURL({ size: 512 }),
       })
-      .setTitle(`🛠️ Mod-Aktion: ${action}`)
+      .setTitle(`Mod-Aktion: ${action}`)
       .setDescription(
         `**Target:** ${target.tag || target.id} (\`${target.id}\`)\n**Grund:** ${reason}${extra ? `\n**Info:** ${extra}` : ""}`,
       )
@@ -12953,7 +12953,7 @@ async function handleSlashCommand(interaction) {
       const targetMember = await guild.members.fetch(targetUser.id);
       await targetMember.timeout(null, reason);
       await interaction.reply({
-        content: `✅ **Untimeout**: <@${targetUser.id}>`,
+        content: `**Untimeout**: <@${targetUser.id}>`,
         flags: [MessageFlags.Ephemeral],
       });
       await sendModLog("Untimeout", targetUser, reason);
@@ -12962,7 +12962,7 @@ async function handleSlashCommand(interaction) {
       );
     } catch (err) {
       await interaction.reply({
-        content: "❌ Fehler beim Untimeout.",
+        content: "Fehler beim Untimeout.",
         flags: [MessageFlags.Ephemeral],
       });
     }
@@ -12979,7 +12979,7 @@ async function handleSlashCommand(interaction) {
       }
       await guild.members.kick(targetUser.id, reason);
       await interaction.reply({
-        content: `✅ **Kick**: <@${targetUser.id}>`,
+        content: `**Kick**: <@${targetUser.id}>`,
         flags: [MessageFlags.Ephemeral],
       });
       await sendModLog("Kick", targetUser, reason);
@@ -12988,7 +12988,7 @@ async function handleSlashCommand(interaction) {
       );
     } catch (err) {
       await interaction.reply({
-        content: "❌ Fehler beim Kick.",
+        content: "Fehler beim Kick.",
         flags: [MessageFlags.Ephemeral],
       });
     }
@@ -12998,7 +12998,7 @@ async function handleSlashCommand(interaction) {
     const reason = options.getString("grund") || "Kein Grund";
     if (!/^\d{17,20}$/.test(idInput)) {
       return interaction.reply({
-        content: "❌ Gültige ID/Erwähnung angeben.",
+        content: "Gültige ID/Erwähnung angeben.",
         flags: [MessageFlags.Ephemeral],
       });
     }
@@ -13014,7 +13014,7 @@ async function handleSlashCommand(interaction) {
         .catch(() => ({ id: idInput, tag: "Unknown#0000" }));
       await guild.members.ban(idInput, { reason });
       await interaction.reply({
-        content: `✅ **Ban**: ${fetchedUser.tag || idInput} wurde gebannt.`,
+        content: `**Ban**: ${fetchedUser.tag || idInput} wurde gebannt.`,
         flags: [MessageFlags.Ephemeral],
       });
       await sendModLog("Ban", fetchedUser, reason);
@@ -13023,7 +13023,7 @@ async function handleSlashCommand(interaction) {
       );
     } catch (err) {
       await interaction.reply({
-        content: "❌ Fehler beim Ban (Rechte?).",
+        content: "Fehler beim Ban (Rechte?).",
         flags: [MessageFlags.Ephemeral],
       });
     }
@@ -13043,7 +13043,7 @@ async function handleSlashCommand(interaction) {
         .catch(() => ({ id: idInput, tag: idInput }));
       await guild.members.unban(idInput, reason);
       await interaction.reply({
-        content: `✅ **Unban**: ${fetchedUser.tag || idInput}`,
+        content: `**Unban**: ${fetchedUser.tag || idInput}`,
         flags: [MessageFlags.Ephemeral],
       });
       await sendModLog("Unban", fetchedUser, reason);
@@ -13052,7 +13052,7 @@ async function handleSlashCommand(interaction) {
       );
     } catch (err) {
       await interaction.reply({
-        content: "❌ User nicht gebannt oder ID falsch.",
+        content: "User nicht gebannt oder ID falsch.",
         flags: [MessageFlags.Ephemeral],
       });
     }
@@ -13068,7 +13068,7 @@ async function handleSlashCommand(interaction) {
     });
     await setMData("moderation", moderationData);
     await interaction.reply({
-      content: `⚠️ **Warn**: <@${targetUser.id}> (Gesamt: ${moderationData.warns[targetUser.id].length})`,
+      content: `**Warn**: <@${targetUser.id}> (Gesamt: ${moderationData.warns[targetUser.id].length})`,
       flags: [MessageFlags.Ephemeral],
     });
     await sendModLog(
@@ -13084,7 +13084,7 @@ async function handleSlashCommand(interaction) {
     const userWarns = moderationData.warns[targetUser.id] || [];
     if (userWarns.length === 0) {
       return interaction.reply({
-        content: "✅ Keine Warnungen.",
+        content: "Keine Warnungen.",
         flags: [MessageFlags.Ephemeral],
       });
     }
@@ -13114,7 +13114,7 @@ async function handleSlashCommand(interaction) {
     const removed = moderationData.warns[targetUser.id].splice(index, 1);
     await setMData("moderation", moderationData);
     await interaction.reply({
-      content: "✅ Warnung entfernt.",
+      content: "Warnung entfernt.",
       flags: [MessageFlags.Ephemeral],
     });
     await sendModLog(
@@ -13134,7 +13134,7 @@ async function handleSlashCommand(interaction) {
       .setTitle(":trophy: Top 10 Counter")
       .setDescription(
         sorted.map(([id, s], i) => `${i + 1}. <@${id}> • ${s}`).join("\n") ||
-          "Keine Daten",
+        "Keine Daten",
       )
       .setColor(EMBED_COLOR)
       .setFooter({ text: "Kekse Clan" });
@@ -13182,16 +13182,16 @@ async function handleSlashCommand(interaction) {
       });
     }
     const listEmbed = new EmbedBuilder()
-      .setTitle("🎲 Kekse Clan Casino")
+      .setTitle("Kekse Casino")
       .setDescription(
         "Hier sind alle Befehle, die du direkt im Chat eingeben kannst:\n\n" +
-          "**/roulette** `<Einsatz>` `<Wettart>` - Setze auf Farben, Zahlen oder Bereiche\n" +
-          "**/coinflip** `<Einsatz>` `<Kopf/Zahl>` - Setze auf das Ergebnis eines Münzwurfs\n" +
-          "**/jackpot** `<Einsatz>` - Tritt dem globalen Pott bei\n" +
-          "**/crash** `<Einsatz>` - Cashing out bevor die Rakete explodiert\n" +
-          "**/highlow** `<Einsatz>` - Errate die nächste Karte\n" +
-          "**/blackjack** `<Einsatz>` - Gewinne im Kartenspiel gegen den Dealer\n" +
-          "**/slot** `<Einsatz>` - Drehe an der Slotmaschine",
+        "**/roulette** `<Einsatz>` `<Wettart>` - Setze auf Farben, Zahlen oder Bereiche\n" +
+        "**/coinflip** `<Einsatz>` `<Kopf/Zahl>` - Setze auf das Ergebnis eines Münzwurfs\n" +
+        "**/jackpot** `<Einsatz>` - Tritt dem globalen Pott bei\n" +
+        "**/crash** `<Einsatz>` - Cashing out bevor die Rakete explodiert\n" +
+        "**/highlow** `<Einsatz>` - Errate die nächste Karte\n" +
+        "**/blackjack** `<Einsatz>` - Gewinne im Kartenspiel gegen den Dealer\n" +
+        "**/slot** `<Einsatz>` - Drehe an der Slotmaschine",
       )
       .setColor(EMBED_COLOR);
     return interaction.reply({ embeds: [listEmbed] });
@@ -13497,7 +13497,7 @@ async function handleSlashCommand(interaction) {
     }
     if (subCommand === "help") {
       const helpEmbed = new EmbedBuilder()
-        .setTitle("🏦 Bank-System Hilfe")
+        .setTitle("Bank-System Hilfe")
         .setColor(EMBED_COLOR)
         .setDescription("Hier findest du alle verfügbaren Befehle:")
         .addFields(
@@ -13626,7 +13626,7 @@ async function handleSlashCommand(interaction) {
         })
         .catch(noop);
       return interaction.reply({
-        content: "✅ Dein aktueller Kontostand wurde dir per DM zugestellt.",
+        content: "Dein aktueller Kontostand wurde dir per DM zugestellt.",
         flags: [MessageFlags.Ephemeral],
       });
       console.log(`<@${user.id}> hat seinen Kontostand eingesehen.`);
@@ -13639,7 +13639,7 @@ async function handleSlashCommand(interaction) {
     if (!ms || ms < 10000) {
       return interaction.reply({
         content:
-          "❌ Ungültige Zeitangabe. Mindestens 10 Sekunden (z.B. 10s, 5m, 1h, 2d).",
+          "Ungültige Zeitangabe. Mindestens 10 Sekunden (z.B. 10s, 5m, 1h, 2d).",
         flags: [MessageFlags.Ephemeral],
       });
     }
@@ -13654,7 +13654,7 @@ async function handleSlashCommand(interaction) {
     await setRData("reminders", reminderData);
     console.log(`<@${user.id}> hat einen Reminder für sich gestartet`);
     await interaction.reply({
-      content: `✅ Ich werde dich in **${timeStr}** an folgendes erinnern: ${reason}`,
+      content: `Ich werde dich in **${timeStr}** an folgendes erinnern: ${reason}`,
       ephemeral: false,
       allowedMentions: { parse: [] },
     });
@@ -13680,7 +13680,7 @@ async function handleSlashCommand(interaction) {
       !member.permissions.has(PermissionsBitField.Flags.ManageMessages)
     ) {
       return interaction.reply({
-        content: "❌ Keine Berechtigung.",
+        content: "Keine Berechtigung.",
         flags: [MessageFlags.Ephemeral],
       });
     }
@@ -13691,14 +13691,14 @@ async function handleSlashCommand(interaction) {
       const input2 = options.getString("account_2").replace(/[<@!>]/g, "");
       if (!/^\d{17,20}$/.test(input1) || !/^\d{17,20}$/.test(input2)) {
         return interaction.reply({
-          content: "❌ Ungültige IDs oder Erwähnungen angegeben.",
+          content: "Ungültige IDs oder Erwähnungen angegeben.",
           flags: [MessageFlags.Ephemeral],
         });
       }
       if (input1 === input2) {
         return interaction.reply({
           content:
-            "❌ Ein Account kann nicht mit sich selbst verknüpft werden.",
+            "Ein Account kann nicht mit sich selbst verknüpft werden.",
           flags: [MessageFlags.Ephemeral],
         });
       }
@@ -13711,7 +13711,7 @@ async function handleSlashCommand(interaction) {
       }
       await setSaData("alt_networks", networks);
       await interaction.reply({
-        content: `✅ Die Accounts <@${input1}> und <@${input2}> wurden erfolgreich verknüpft.`,
+        content: `Die Accounts <@${input1}> und <@${input2}> wurden erfolgreich verknüpft.`,
         flags: [MessageFlags.Ephemeral],
       });
       const logChannel = client.channels.cache.get(config.channels.logs);
@@ -13734,14 +13734,14 @@ async function handleSlashCommand(interaction) {
       const targetId = options.getString("nutzer").replace(/[<@!>]/g, "");
       if (!/^\d{17,20}$/.test(targetId)) {
         return interaction.reply({
-          content: "❌ Ungültige ID oder Erwähnung angegeben.",
+          content: "Ungültige ID oder Erwähnung angegeben.",
           flags: [MessageFlags.Ephemeral],
         });
       }
       const linkedWith = networks[targetId];
       if (!linkedWith || linkedWith.length === 0) {
         return interaction.reply({
-          content: "❌ Für diesen Account existieren keine Verknüpfungen.",
+          content: "Für diesen Account existieren keine Verknüpfungen.",
           flags: [MessageFlags.Ephemeral],
         });
       }
@@ -13757,7 +13757,7 @@ async function handleSlashCommand(interaction) {
       }
       await setSaData("alt_networks", networks);
       await interaction.reply({
-        content: `✅ Der Account <@${targetId}> wurde aus dem Netzwerk gelöst.`,
+        content: `Der Account <@${targetId}> wurde aus dem Netzwerk gelöst.`,
         flags: [MessageFlags.Ephemeral],
       });
       const logChannel = client.channels.cache.get(config.channels.logs);
