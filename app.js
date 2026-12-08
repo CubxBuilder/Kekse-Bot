@@ -1,4 +1,28 @@
-import {Client,ModalBuilder,REST,Routes,SlashCommandBuilder,GatewayIntentBits,Partials,ChannelType,PermissionFlagsBits,EmbedBuilder,Events,AuditLogEvent,MessageFlags,MessageType,PermissionsBitField,AttachmentBuilder,ActionRowBuilder,ButtonBuilder,ButtonStyle,TextInputBuilder,TextInputStyle,ComponentType,StringSelectMenuBuilder} from "discord.js";
+  import {
+  Client,
+  ModalBuilder,
+  REST,
+  Routes,
+  SlashCommandBuilder,
+  GatewayIntentBits,
+  Partials,
+  ChannelType,
+  PermissionFlagsBits,
+  EmbedBuilder,
+  Events,
+  AuditLogEvent,
+  MessageFlags,
+  MessageType,
+  PermissionsBitField,
+  AttachmentBuilder,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  TextInputBuilder,
+  TextInputStyle,
+  ComponentType,
+  StringSelectMenuBuilder,
+} from "discord.js";
 import https from "https";
 import { execFile } from "child_process";
 import "dotenv/config";
@@ -14,6 +38,21 @@ import fs from "fs";
 import crypto from "crypto";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const TIMEZONE = "Europe/Berlin";
+const EMBED_COLOR = 0xffffff;
+const ACCOUNT_REQUIRED_TEXT =
+  "Du benötigst ein registriertes Bankkonto um diese Funktion nutzen zu können. (`!bank create`)";
+const ACCOUNT_BLOCKED_TEXT = "Dein Konto ist gesperrt.";
+function noop() {}
+function returnNull() {
+  return null;
+}
+function returnTrue() {
+  return true;
+}
+function returnFalse() {
+  return false;
+}
 const config = JSON.parse(
   fs.readFileSync(path.join(__dirname, "config.json"), "utf8"),
 );
@@ -124,7 +163,7 @@ const JACKPOT_LOCK_TEXT =
   "Es ist im Moment nicht möglich ein neuen Jackpot zu erstellen. Bitte komme um 00:00 Uhr wieder.";
 function isJackpotLocked() {
   const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Europe/Berlin",
+    timeZone: TIMEZONE,
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
@@ -151,12 +190,10 @@ async function runJackpotDraw(channel) {
       break;
     }
   }
-  await withUserLock(winner.userId, async function () {
-    const winnerData = await getEcoData(winner.userId);
-    winnerData.balance = (winnerData.balance || 0) + totalPool;
-    await logTransaction(winner.userId, totalPool, "plus", "Casino Jackpot");
-    await setEcoData(winner.userId, winnerData);
-  });
+  const winnerData = await getEcoData(winner.userId);
+  winnerData.balance = (winnerData.balance || 0) + totalPool;
+  await logTransaction(winner.userId, totalPool, "plus", "Casino Jackpot");
+  await setEcoData(winner.userId, winnerData);
   const chance = ((winner.betAmount / totalPool) * 100).toFixed(1);
   const winEmbed = casinoEmbed({
     title: "Jackpot",
@@ -180,8 +217,8 @@ async function runJackpotDraw(channel) {
   });
   const savedMsg = state.announceMessage;
   if (savedMsg)
-    await savedMsg.edit({ embeds: [winEmbed], components: [] }).catch(() => {});
-  else await channel.send({ embeds: [winEmbed] }).catch(() => {});
+    await savedMsg.edit({ embeds: [winEmbed], components: [] }).catch(noop);
+  else await channel.send({ embeds: [winEmbed] }).catch(noop);
   console.log(
     `<@${winner.userId}> hat den Jackpot in höhe von ${totalPool} gewonnen.`,
   );
@@ -276,16 +313,28 @@ export async function archiveTicket(
     console.log(
       `"${name}" archiviert. Ersteller: ${creator?.id ? `<@${creator.id}>` : "Unbekannt"} Nachrichten: ${messages.length}`,
     );
-    await kekseLog({
-      footer: "Ticket System",
-      user: closedBy || {
-        username: "System",
-        displayAvatarURL: () => client.user.displayAvatarURL(),
-      },
-      description: `**Kanal:** \`${name}\` archiviert\n**Erstellt von:** ${creator?.username ?? "Unbekannt"}\n**Nachrichten:** ${messages.length}\n\n**Transcript:** [**${name}**](https://kekse-bot.de/#ticket-${ticketIdNum})`,
-    });
+    const sendKekseLog = async (ticketName, ticketMessages) => {
+      const logChannel = client.channels.cache.get(config.channels.logs);
+      if (!logChannel) return;
+      const ticketUrl = `https://kekse-bot.de/#ticket-${ticketIdNum}`;
+      const logEmbed = new EmbedBuilder()
+        .setColor(EMBED_COLOR)
+        .setAuthor({
+          name: closedBy?.username ?? "System",
+          iconURL:
+            closedBy?.displayAvatarURL({ size: 512 }) ||
+            client.user.displayAvatarURL(),
+        })
+        .setDescription(
+          `**Kanal:** \`${ticketName}\` archiviert\n**Erstellt von:** ${creator?.username ?? "Unbekannt"}\n**Nachrichten:** ${ticketMessages.length}\n\n**Transcript:** [**${ticketName}**](${ticketUrl})`,
+        )
+        .setFooter({ text: "Kekse Bot | Ticket System" })
+        .setTimestamp();
+      await logChannel.send({ embeds: [logEmbed] }).catch(noop);
+    };
+    await sendKekseLog(name, messages);
     setTimeout(async () => {
-      await channel.delete().catch(() => {});
+      await channel.delete().catch(noop);
     }, 2000);
   } catch (e) {
     console.log(`Fehler bei "${name}": ${e.message}`);
@@ -310,48 +359,6 @@ async function startStorages() {
     console.log(`Fehler beim Laden der Statistiken: ${error.message}`);
   }
 }
-function parseTimeframe(tf) {
-  const match = tf.match(/^(\d+)([smhd])$/);
-  if (!match) return 0;
-  const num = parseInt(match[1]);
-  switch (match[2]) {
-    case "s":
-      return num * 1000;
-    case "m":
-      return num * 60000;
-    case "h":
-      return num * 3600000;
-    case "d":
-      return num * 86400000;
-    default:
-      return 0;
-  }
-}
-async function kekseLog({ footer, action, user, details, title, description, content, files }) {
-  const logChannel = client.channels.cache.get(config.channels.logs);
-  if (!logChannel) return;
-  const embed = new EmbedBuilder().setColor("#ffffff").setTimestamp();
-  if (user)
-    embed.setAuthor({
-      name: user.username,
-      iconURL: user.displayAvatarURL({ size: 512 }),
-    });
-  if (title) embed.setTitle(title);
-  const text =
-    description ??
-    [action ? `**Aktion:** \`${action}\`` : null, details]
-      .filter(Boolean)
-      .join("\n");
-  if (text) embed.setDescription(text);
-  if (footer) embed.setFooter({ text: `Kekse Bot | ${footer}` });
-  const hasEmbed = text || title || user || footer;
-  await logChannel
-    .send({ content, embeds: hasEmbed ? [embed] : [], files })
-    .catch(() => {});
-}
-function kekseLogFor(footer) {
-  return (action, user, details) => kekseLog({ footer, action, user, details });
-}
 const LOG_DIR = path.join(__dirname, "logs");
 fs.mkdirSync(LOG_DIR, { recursive: true });
 let logStream = null;
@@ -359,7 +366,7 @@ let logStreamDate = null;
 function logDateString(date = new Date()) {
   return date
     .toLocaleDateString("de-DE", {
-      timeZone: "Europe/Berlin",
+      timeZone: TIMEZONE,
       day: "2-digit",
       month: "2-digit",
       year: "numeric",
@@ -428,47 +435,6 @@ function formatArgs(args) {
 function captureLog(type, args) {
   writeLogLine({ t: Date.now(), type, m: formatArgs(args) });
 }
-async function appendEconomyHistory(key, entry, limit) {
-  try {
-    const StorageModel = mongoose.model("BotStorage");
-    await StorageModel.updateOne(
-      { namespace: "economy", key },
-      {
-        $push: {
-          "value.history": {
-            $each: [entry],
-            $position: 0,
-            $slice: limit,
-          },
-        },
-      },
-      { upsert: true },
-    );
-  } catch (err) {
-    console.error(err);
-  }
-}
-function logInventory(userId, item, amount, type, description) {
-  return appendEconomyHistory(
-    "invlog_" + userId,
-    { timestamp: Date.now(), item, amount, type, description },
-    100,
-  );
-}
-function logXp(userId, amount, type, description, tier, xp) {
-  return appendEconomyHistory(
-    "xplog_" + userId,
-    {
-      timestamp: Date.now(),
-      amount,
-      type,
-      description,
-      rank: ROLES_TIERS[tier] ? ROLES_TIERS[tier].name : "",
-      xp,
-    },
-    100,
-  );
-}
 async function logTransaction(userId, amount, type, description) {
   try {
     const StorageModel = mongoose.model("BotStorage");
@@ -490,76 +456,59 @@ async function logTransaction(userId, amount, type, description) {
   }
 }
 import { dbGet, dbSet, dbDelete, dbConnection } from "./database.js";
-export async function getIData(key) {
-  const data = await dbGet("invites", key);
-  return data || {};
+function createDataAccess(namespace, createFallback) {
+  return {
+    async get(key) {
+      const data = await dbGet(namespace, key);
+      return data || createFallback();
+    },
+    async set(key, value) {
+      await dbSet(namespace, key, value);
+    },
+  };
 }
-export async function setIData(key, value) {
-  await dbSet("invites", key, value);
+function createEmptyObject() {
+  return {};
 }
-export async function getMData(key) {
-  const data = await dbGet("moderation", key);
-  return data || { warns: {} };
+function createEmptyNull() {
+  return null;
 }
-export async function setMData(key, value) {
-  await dbSet("moderation", key, value);
+function createModerationFallback() {
+  return { warns: {} };
 }
-export async function getTickData(key) {
-  const data = await dbGet("tickets", key);
-  return data || {};
+function createReminderFallback() {
+  return { reminders: [] };
 }
-export async function setTickData(key, value) {
-  await dbSet("tickets", key, value);
-}
-export async function getRData(key) {
-  const data = await dbGet("reminders", key);
-  return data || { reminders: [] };
-}
-export async function setRData(key, value) {
-  await dbSet("reminders", key, value);
-}
-export async function getCouData(key) {
-  const data = await dbGet("counting", key);
-  return data || null;
-}
-export async function setCouData(key, value) {
-  await dbSet("counting", key, value);
-}
-export async function getGivData(key) {
-  const data = await dbGet("giveaways", key);
-  return data || {};
-}
-export async function setGivData(key, value) {
-  await dbSet("giveaways", key, value);
-}
-export async function setSaData(key, value) {
-  await dbSet("sa", key, value);
-}
-export async function getSaData(key) {
-  const data = await dbGet("sa", key);
-  return data || {};
-}
-export async function setXpData(key, value) {
-  await dbSet("xp", key, value);
-}
-export async function getXpData(key) {
-  const data = await dbGet("xp", key);
-  return data || {};
-}
-export async function setEcoData(key, value) {
-  await dbSet("economy", key, value);
-}
-export async function getEcoData(key) {
-  const data = await dbGet("economy", key);
-  return data || {};
-}
-export async function setWageData(key, value) {
-  await dbSet("wage", key, value);
-}
-export async function getWageData(key) {
-  const data = await dbGet("wage", key);
-  return data || {};
-}
+const inviteStore = createDataAccess("invites", createEmptyObject);
+const moderationStore = createDataAccess("moderation", createModerationFallback);
+const ticketStore = createDataAccess("tickets", createEmptyObject);
+const reminderStore = createDataAccess("reminders", createReminderFallback);
+const countingStore = createDataAccess("counting", createEmptyNull);
+const giveawayStore = createDataAccess("giveaways", createEmptyObject);
+const adminStore = createDataAccess("sa", createEmptyObject);
+const xpStore = createDataAccess("xp", createEmptyObject);
+const economyStore = createDataAccess("economy", createEmptyObject);
+const wageStore = createDataAccess("wage", createEmptyObject);
+export const getIData = inviteStore.get;
+export const setIData = inviteStore.set;
+export const getMData = moderationStore.get;
+export const setMData = moderationStore.set;
+export const getTickData = ticketStore.get;
+export const setTickData = ticketStore.set;
+export const getRData = reminderStore.get;
+export const setRData = reminderStore.set;
+export const getCouData = countingStore.get;
+export const setCouData = countingStore.set;
+export const getGivData = giveawayStore.get;
+export const setGivData = giveawayStore.set;
+export const getSaData = adminStore.get;
+export const setSaData = adminStore.set;
+export const getXpData = xpStore.get;
+export const setXpData = xpStore.set;
+export const getEcoData = economyStore.get;
+export const setEcoData = economyStore.set;
+export const getWageData = wageStore.get;
+export const setWageData = wageStore.set;
 const XP_BASE_PRICE = 10;
 const XP_DAILY_CAP = 1000;
 const RANK_COOLDOWN = 7 * 24 * 60 * 60 * 1000;
@@ -604,7 +553,7 @@ function getXpBoughtToday(data) {
 }
 async function sendPurchaseReceipt(user, itemName, price, balance) {
   const embed = new EmbedBuilder()
-    .setColor(0xffffff)
+    .setColor(EMBED_COLOR)
     .setTitle(":receipt: Shop-Quittung")
     .setDescription("Vielen Dank für deinen Einkauf!")
     .addFields(
@@ -624,12 +573,20 @@ async function sendPurchaseReceipt(user, itemName, price, balance) {
   await user.send({ embeds: [embed] }).catch(() => {
     console.log(`Konnte keine DM an <@${user.id}> senden.`);
   });
-  await kekseLog({
-    footer: "Shop System",
-    action: "Shop Kauf",
-    user,
-    details: `**Item:** ${itemName}\n**Preis:** ${formatNumber(price)} Kekse\n**Neuer Kontostand:** ${formatNumber(balance)} Kekse`,
-  });
+  const logChannel = client.channels.cache.get(config.channels.logs);
+  if (!logChannel) return;
+  const logEmbed = new EmbedBuilder()
+    .setColor(EMBED_COLOR)
+    .setAuthor({
+      name: user.username,
+      iconURL: user.displayAvatarURL({ size: 512 }),
+    })
+    .setDescription(
+      `**Aktion:** \`Shop Kauf\`\n**Item:** ${itemName}\n**Preis:** ${formatNumber(price)} Kekse\n**Neuer Kontostand:** ${formatNumber(balance)} Kekse`,
+    )
+    .setFooter({ text: "Kekse Bot | Shop System" })
+    .setTimestamp();
+  await logChannel.send({ embeds: [logEmbed] }).catch(noop);
 }
 async function handleXpModal(interaction, client) {
   try {
@@ -650,7 +607,7 @@ async function handleXpModal(interaction, client) {
       console.log(
         `Reply ${interaction.user.username}: Dein Konto ist gesperrt.`,
       );
-      return interaction.editReply({ content: "Dein Konto ist gesperrt." });
+      return interaction.editReply({ content: ACCOUNT_BLOCKED_TEXT });
     }
     const bought = getXpBoughtToday(data);
     const remaining = XP_DAILY_CAP - bought;
@@ -688,7 +645,7 @@ async function handleXpModal(interaction, client) {
       "minus",
       `Shop: ${amount} XP`,
     );
-    await addXP(interaction.user.id, amount, client, "Shop: XP-Kauf");
+    await addXP(interaction.user.id, amount, client);
     await sendPurchaseReceipt(
       interaction.user,
       `${formatNumber(amount)} XP`,
@@ -726,7 +683,7 @@ async function handleRankConfirm(interaction) {
         `Reply ${interaction.user.username}: Dein Konto ist gesperrt.`,
       );
       return interaction.editReply({
-        content: "Dein Konto ist gesperrt.",
+        content: ACCOUNT_BLOCKED_TEXT,
         embeds: [],
         components: [],
       });
@@ -778,12 +735,7 @@ async function handleRankConfirm(interaction) {
       "minus",
       `Shop: Rang ${next.name}`,
     );
-    await addXP(
-      interaction.user.id,
-      ROLES_TIERS[rank].needed - xp,
-      client,
-      `Shop: Rang ${next.name}`,
-    );
+    await addXP(interaction.user.id, ROLES_TIERS[rank].needed - xp, client);
     await sendPurchaseReceipt(
       interaction.user,
       `Rang ${next.name}`,
@@ -863,9 +815,7 @@ export function initGoldenCookie(client) {
           ":cookie: Ein **goldener Keks** ist aufgetaucht! Wer ihn zuerst einsammelt, bekommt ihn.",
         components: [row],
       })
-      .catch(function () {
-        return null;
-      });
+      .catch(returnNull);
     if (sent) console.log(`Goldener Keks in <#${msg.channel.id}> erschienen.`);
   });
   client.on("interactionCreate", async function (interaction) {
@@ -876,7 +826,7 @@ export function initGoldenCookie(client) {
     function reject(text) {
       return interaction
         .reply({ content: text, flags: [MessageFlags.Ephemeral] })
-        .catch(function () {});
+        .catch(noop);
     }
     if (goldCookieClaimed.has(messageId)) {
       return reject("Dieser goldene Keks wurde bereits eingesammelt.");
@@ -884,10 +834,10 @@ export function initGoldenCookie(client) {
     const data = await getEcoData(userId);
     if (!interaction.member.roles.cache.has(config.roles.economy)) {
       return reject(
-        "Du benötigst ein registriertes Bankkonto um diese Funktion nutzen zu können. (`!bank create`)",
+        ACCOUNT_REQUIRED_TEXT,
       );
     }
-    if (data.blocked) return reject("Dein Konto ist gesperrt.");
+    if (data.blocked) return reject(ACCOUNT_BLOCKED_TEXT);
     if (goldCookieClaimed.has(messageId)) {
       return reject("Dieser goldene Keks wurde bereits eingesammelt.");
     }
@@ -899,12 +849,7 @@ export function initGoldenCookie(client) {
         components: [],
         allowedMentions: { parse: [] },
       })
-      .then(function () {
-        return true;
-      })
-      .catch(function () {
-        return false;
-      });
+      .then(returnTrue, returnFalse);
     if (!updated) {
       goldCookieClaimed.delete(messageId);
       return;
@@ -932,7 +877,7 @@ const DAILY_MULTIPLIER_MEMBER = 2;
 const DAILY_MULTIPLIER_TEAM = 3;
 function berlinDayKey(date) {
   const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Europe/Berlin",
+    timeZone: TIMEZONE,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -975,7 +920,7 @@ function getDailyStatus(data) {
   const legacyToday = Object.values(
     (data && data.claimedDailies) || {},
   ).includes(
-    new Date().toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" }),
+    new Date().toLocaleDateString("de-DE", { timeZone: TIMEZONE }),
   );
   const alive = gap !== null && gap >= 0 && gap <= 1;
   const streak = alive ? Number(daily.streak) || 0 : 0;
@@ -992,11 +937,11 @@ async function claimDaily(member) {
   if (!member.roles.cache.has(config.roles.economy)) {
     return {
       ok: false,
-      text: "Du benötigst ein registriertes Bankkonto um diese Funktion nutzen zu können. (`!bank create`)",
+      text: ACCOUNT_REQUIRED_TEXT,
     };
   }
   const data = (await getEcoData(userId)) || {};
-  if (data.blocked) return { ok: false, text: "Dein Konto ist gesperrt." };
+  if (data.blocked) return { ok: false, text: ACCOUNT_BLOCKED_TEXT };
   const status = getDailyStatus(data);
   if (status.claimedToday) {
     return {
@@ -1025,12 +970,7 @@ async function claimDaily(member) {
   ) {
     gotRole = await member.roles
       .add(config.roles.daily)
-      .then(function () {
-        return true;
-      })
-      .catch(function () {
-        return false;
-      });
+      .then(returnTrue, returnFalse);
   }
   console.log(
     `<@${userId}> hat seine täglichen Kekse abgeholt (${formatNumber(amount)} Kekse, Streak ${streak}).`,
@@ -1045,7 +985,7 @@ async function claimDaily(member) {
   ];
   if (gotRole) {
     lines.push(
-      `Du hast die Rolle <@&${config.roles.daily}> erhalten. (${DAILY_ROLE_STREAK} Tage Streak)`,
+      `Du hast die Rolle <@&${config.roles.daily}> erhalten. (500 Tage Streak)`,
     );
   }
   return { ok: true, text: lines.join("\n") };
@@ -1064,7 +1004,7 @@ function buildStreakEmbed(member, data) {
     ? `Erreicht: <@&${config.roles.daily}>`
     : `Noch ${dayLabel(Math.max(0, DAILY_ROLE_STREAK - status.streak))} bis <@&${config.roles.daily}>`;
   return new EmbedBuilder()
-    .setColor(0xffffff)
+    .setColor(EMBED_COLOR)
     .setTitle(`Daily-Streak von ${member.displayName}`)
     .addFields(
       { name: "Aktuelle Streak", value: dayLabel(status.streak), inline: true },
@@ -1172,7 +1112,7 @@ function updateInventory(userId, mutator) {
     if (JSON.stringify(inv) !== before) await dbSet("economy", key, inv);
     return result;
   });
-  inventoryQueue = run.catch(function () {});
+  inventoryQueue = run.catch(noop);
   return run;
 }
 async function readInventory(userId) {
@@ -1240,7 +1180,6 @@ async function activateInventoryItem(member, type) {
     try {
       await member.send(compliment);
       console.log(`<@${userId}> hat ${item.name} eingelöst.`);
-      await logInventory(userId, item.name, 1, "minus", "Eingelöst");
       return { ok: true, text: `**${item.name}** wurde eingelöst. Du hast eine DM erhalten.` };
     } catch {
       await updateInventory(userId, function (inv) {
@@ -1251,7 +1190,6 @@ async function activateInventoryItem(member, type) {
   }
   if (!item.roleId) {
     console.log(`<@${userId}> hat ${item.name} eingelöst.`);
-    await logInventory(userId, item.name, 1, "minus", "Eingelöst");
     return {
       ok: true,
       text: `**${item.name}** wurde eingelöst. ${item.info}.`,
@@ -1268,7 +1206,6 @@ async function activateInventoryItem(member, type) {
     }
     await member.roles.add(item.roleId);
     console.log(`<@${userId}> hat ${item.name} eingelöst.`);
-    await logInventory(userId, item.name, 1, "minus", "Eingelöst");
     const until = expiresAt
       ? ` Läuft <t:${Math.floor(expiresAt / 1000)}:R> ab.`
       : "";
@@ -1319,7 +1256,7 @@ async function buildInventoryView(member) {
     ownedLines.push(`${formatNumber(inv.items.christmasCookie)}x **Weihnachts-Keks 2026**`);
   }
   const embed = new EmbedBuilder()
-    .setColor(0xffffff)
+    .setColor(EMBED_COLOR)
     .setTitle(`Inventar von ${member.displayName}`)
     .addFields(
       {
@@ -1373,7 +1310,7 @@ async function handleShopItem(interaction, itemType, confirmed) {
   }
   try {
     const data = (await getEcoData(userId)) || {};
-    if (data.blocked) return respond({ content: "Dein Konto ist gesperrt." });
+    if (data.blocked) return respond({ content: ACCOUNT_BLOCKED_TEXT });
     const balance = data.balance || 0;
     const price = getItemPrice(item.price, balance);
     if (balance < price) {
@@ -1383,7 +1320,7 @@ async function handleShopItem(interaction, itemType, confirmed) {
     }
     if (!confirmed) {
       const embed = new EmbedBuilder()
-        .setColor(0xffffff)
+        .setColor(EMBED_COLOR)
         .setTitle("Kaufbestätigung")
         .setDescription(
           `Item: **${item.name}**\n${item.info}\nPreis: **${formatNumber(price)} Kekse**\nDein Kontostand: ${formatNumber(balance)} Kekse\nNach dem Kauf: ${formatNumber(balance - price)} Kekse\n\nDas Item landet in deinem \`!inventory\``,
@@ -1415,13 +1352,6 @@ async function handleShopItem(interaction, itemType, confirmed) {
     if (!data.username) data.username = interaction.user.username;
     await setEcoData(userId, data);
     await logTransaction(userId, price, "minus", `Shop: ${item.name}`);
-    await logInventory(
-      userId,
-      item.name,
-      1,
-      "plus",
-      `Shop-Kauf (${formatNumber(price)} Kekse)`,
-    );
     console.log(`<@${userId}> hat ${item.name} im Shop erworben.`);
     console.log(
       `Reply ${interaction.user.username}: Kauf erfolgreich: ${item.name} liegt im Inventar.`,
@@ -1448,11 +1378,11 @@ export function initInventory(client) {
     if (!msg.member.roles.cache.has(config.roles.economy)) {
       return denyReply(
         msg,
-        "Du benötigst ein registriertes Bankkonto um diese Funktion nutzen zu können. (`!bank create`)",
+        ACCOUNT_REQUIRED_TEXT,
       );
     }
     const eco = await getEcoData(msg.author.id);
-    if (eco.blocked) return denyReply(msg, "Dein Konto ist gesperrt.");
+    if (eco.blocked) return denyReply(msg, ACCOUNT_BLOCKED_TEXT);
     console.log(`<@${msg.author.id}> hat !inventory genutzt`);
     console.log(`Reply ${msg.author.username}: [inventory]`);
     await showInventory(msg.member, function (payload) {
@@ -1474,10 +1404,10 @@ async function showInventory(member, send) {
         });
       }
       if (interaction.customId === "inventory_close") {
-        await interaction.deferUpdate().catch(function () {});
+        await interaction.deferUpdate().catch(noop);
         return collector.stop("closed");
       }
-      await interaction.deferUpdate().catch(function () {});
+      await interaction.deferUpdate().catch(noop);
       const type = interaction.values[0];
       const result = await withUserLock(interaction.user.id, function () {
         return activateInventoryItem(interaction.member, type);
@@ -1489,735 +1419,22 @@ async function showInventory(member, send) {
         });
       await interaction
         .editReply(await buildInventoryView(fresh))
-        .catch(function () {});
+        .catch(noop);
       await interaction
         .followUp({ content: result.text, flags: MessageFlags.Ephemeral })
-        .catch(function () {});
+        .catch(noop);
     });
     collector.on("end", function () {
-      reply.delete().catch(function () {});
+      reply.delete().catch(noop);
     });
 }
-const TRADE_INVITE_MS = 60 * 1000;
-const TRADE_IDLE_MS = 5 * 60 * 1000;
-const TRADE_MAX_MS = 15 * 60 * 1000;
-const TRADE_BLOCKED_ITEMS = [];
-const tradeSessions = new Map();
-async function getAccountError(member, name) {
+async function inventoryAccessError(member) {
   if (!member.roles.cache.has(config.roles.economy)) {
-    return name
-      ? `${name} hat kein registriertes Bankkonto.`
-      : "Du benötigst ein registriertes Bankkonto um diese Funktion nutzen zu können. (`!bank create`)";
+    return ACCOUNT_REQUIRED_TEXT;
   }
   const eco = await getEcoData(member.id);
-  if (eco.blocked) {
-    return name
-      ? `Das Konto von ${name} ist gesperrt.`
-      : "Dein Konto ist gesperrt.";
-  }
+  if (eco.blocked) return ACCOUNT_BLOCKED_TEXT;
   return null;
-}
-async function adjustBalance(userId, delta, description) {
-  const data = await getEcoData(userId);
-  data.balance = (data.balance || 0) + delta;
-  await setEcoData(userId, data);
-  await logTransaction(
-    userId,
-    Math.abs(delta),
-    delta >= 0 ? "plus" : "minus",
-    description,
-  );
-  return data.balance;
-}
-function getTradeItemName(type) {
-  if (type === "christmasCookie") return "Weihnachts-Keks 2026";
-  return SHOP_CATALOG[type] ? SHOP_CATALOG[type].name : type;
-}
-function getTradeItemTypes() {
-  return Object.keys(SHOP_CATALOG)
-    .concat("christmasCookie")
-    .filter(function (type) {
-      return !TRADE_BLOCKED_ITEMS.includes(type);
-    });
-}
-function createTradeSide(member) {
-  return {
-    id: member.id,
-    user: member.user,
-    name: member.displayName,
-    items: {},
-    kekse: 0,
-    ready: false,
-  };
-}
-function getTradeSide(session, userId) {
-  if (session.a.id === userId) return session.a;
-  if (session.b.id === userId) return session.b;
-  return null;
-}
-function resetTradeReady(session) {
-  session.a.ready = false;
-  session.b.ready = false;
-}
-function isTradeEmpty(session) {
-  return [session.a, session.b].every(function (side) {
-    return side.kekse <= 0 && Object.keys(side.items).length === 0;
-  });
-}
-function describeTradeSide(side, empty) {
-  const lines = Object.entries(side.items).map(function ([type, count]) {
-    return `${formatNumber(count)}x ${getTradeItemName(type)}`;
-  });
-  if (side.kekse > 0) lines.push(`${formatNumber(side.kekse)} Kekse`);
-  if (!lines.length) return empty || "Noch nichts angeboten";
-  return clipText(lines.join("\n"), 1000);
-}
-function buildTradeEmbed(session, text) {
-  return new EmbedBuilder()
-    .setColor(0xffffff)
-    .setTitle("Trade")
-    .setDescription(
-      text ||
-        "Fügt Items oder Kekse hinzu. Sobald beide auf **Bereit** klicken, wird getauscht. Jede Änderung setzt die Bestätigung zurück.",
-    )
-    .addFields(
-      {
-        name: `${session.a.name} ${session.a.ready ? "✅" : "⏳"}`,
-        value: describeTradeSide(session.a),
-        inline: true,
-      },
-      {
-        name: `${session.b.name} ${session.b.ready ? "✅" : "⏳"}`,
-        value: describeTradeSide(session.b),
-        inline: true,
-      },
-    )
-    .setFooter({ text: "Kekse Clan | Trade" });
-}
-function buildTradeRows() {
-  return [
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId("trade_item")
-        .setLabel("Item")
-        .setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder()
-        .setCustomId("trade_kekse")
-        .setLabel("Kekse")
-        .setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder()
-        .setCustomId("trade_clear")
-        .setLabel("Leeren")
-        .setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder()
-        .setCustomId("trade_ready")
-        .setLabel("Bereit")
-        .setStyle(ButtonStyle.Success),
-      new ButtonBuilder()
-        .setCustomId("trade_cancel")
-        .setLabel("Abbrechen")
-        .setStyle(ButtonStyle.Danger),
-    ),
-  ];
-}
-function queueTradeStep(session, task) {
-  const run = session.queue.then(task);
-  session.queue = run.catch(function () {});
-  return run;
-}
-function refreshTradeMessage(session, text) {
-  return session.message
-    .edit({
-      content: `<@${session.a.id}> ⇄ <@${session.b.id}>`,
-      embeds: [buildTradeEmbed(session, text)],
-      components: buildTradeRows(),
-      allowedMentions: { parse: [] },
-    })
-    .catch(function () {});
-}
-const TRADE_CLEANUP_MS = 15 * 1000;
-function releaseTrade(session) {
-  session.closed = true;
-  if (tradeSessions.get(session.a.id) === session) {
-    tradeSessions.delete(session.a.id);
-  }
-  if (tradeSessions.get(session.b.id) === session) {
-    tradeSessions.delete(session.b.id);
-  }
-  setTimeout(function () {
-    if (session.message) session.message.delete().catch(function () {});
-    if (session.command) session.command.delete().catch(function () {});
-  }, TRADE_CLEANUP_MS);
-}
-async function closeTrade(session, text) {
-  if (session.closed) return;
-  releaseTrade(session);
-  if (!session.message) return;
-  await session.message
-    .edit({
-      content: `<@${session.a.id}> ⇄ <@${session.b.id}>`,
-      embeds: [buildTradeEmbed(session, text)],
-      components: [],
-      allowedMentions: { parse: [] },
-    })
-    .catch(function () {});
-}
-async function validateTrade(session) {
-  for (const side of [session.a, session.b]) {
-    const eco = await getEcoData(side.id);
-    if (!eco.username || eco.blocked) {
-      return `Das Konto von ${side.name} ist nicht verfügbar.`;
-    }
-    if ((eco.balance || 0) < side.kekse) {
-      return `${side.name} hat nicht genug Kekse.`;
-    }
-    const inv = await readInventory(side.id);
-    for (const [type, count] of Object.entries(side.items)) {
-      if ((inv.items[type] || 0) < count) {
-        return `${side.name} besitzt ${getTradeItemName(type)} nicht mehr in dieser Menge.`;
-      }
-    }
-  }
-  return null;
-}
-function changeTradeItems(userId, entries, direction) {
-  return updateInventory(userId, function (inv) {
-    if (direction < 0) {
-      for (const [type, count] of entries) {
-        if ((inv.items[type] || 0) < count) return false;
-      }
-    }
-    for (const [type, count] of entries) {
-      inv.items[type] = Math.max(
-        0,
-        (inv.items[type] || 0) + direction * count,
-      );
-    }
-    return true;
-  });
-}
-async function executeTrade(session) {
-  const problem = await validateTrade(session);
-  if (problem) return { ok: false, text: problem };
-  const undo = [];
-  try {
-    for (const [from, to] of [
-      [session.a, session.b],
-      [session.b, session.a],
-    ]) {
-      const entries = Object.entries(from.items);
-      if (entries.length) {
-        if (!(await changeTradeItems(from.id, entries, -1))) {
-          throw new Error(`Items von ${from.name} fehlen.`);
-        }
-        undo.push(function () {
-          return changeTradeItems(from.id, entries, 1);
-        });
-        await changeTradeItems(to.id, entries, 1);
-        undo.push(function () {
-          return changeTradeItems(to.id, entries, -1);
-        });
-      }
-      if (from.kekse > 0) {
-        await adjustBalance(from.id, -from.kekse, `Trade mit ${to.name}`);
-        undo.push(function () {
-          return adjustBalance(
-            from.id,
-            from.kekse,
-            `Trade mit ${to.name} rückgängig`,
-          );
-        });
-        await adjustBalance(to.id, from.kekse, `Trade mit ${from.name}`);
-        undo.push(function () {
-          return adjustBalance(
-            to.id,
-            -from.kekse,
-            `Trade mit ${from.name} rückgängig`,
-          );
-        });
-      }
-    }
-    for (const [from, to] of [
-      [session.a, session.b],
-      [session.b, session.a],
-    ]) {
-      for (const [type, count] of Object.entries(from.items)) {
-        await logInventory(
-          from.id,
-          getTradeItemName(type),
-          count,
-          "minus",
-          `Trade mit ${to.name}`,
-        );
-        await logInventory(
-          to.id,
-          getTradeItemName(type),
-          count,
-          "plus",
-          `Trade mit ${from.name}`,
-        );
-      }
-    }
-    return { ok: true };
-  } catch (error) {
-    console.error("Trade fehlgeschlagen, Änderungen werden rückgängig gemacht:", error);
-    for (const revert of undo.reverse()) {
-      await revert().catch(function () {});
-    }
-    return {
-      ok: false,
-      text: "Beim Tausch ist ein Fehler aufgetreten. Es wurde nichts getauscht.",
-    };
-  }
-}
-async function sendTradeReceipt(side, other, balance) {
-  const embed = new EmbedBuilder()
-    .setColor(0xffffff)
-    .setTitle(":handshake: Trade-Quittung")
-    .setDescription(`Dein Trade mit **${other.name}** wurde abgeschlossen.`)
-    .addFields(
-      {
-        name: "Du hast gegeben",
-        value: describeTradeSide(side, "Nichts"),
-        inline: true,
-      },
-      {
-        name: "Du hast erhalten",
-        value: describeTradeSide(other, "Nichts"),
-        inline: true,
-      },
-      {
-        name: "Neuer Kontostand",
-        value: `${formatNumber(balance)} Kekse`,
-      },
-    )
-    .setFooter({ text: "Kekse Bot | Trade System" })
-    .setTimestamp();
-  await side.user.send({ embeds: [embed] }).catch(function () {
-    console.log(`Konnte keine DM an <@${side.id}> senden.`);
-  });
-}
-async function finishTrade(session) {
-  const ids = [session.a.id, session.b.id].sort();
-  let result;
-  try {
-    result = await withUserLock(ids[0], function () {
-      return withUserLock(ids[1], function () {
-        return executeTrade(session);
-      });
-    });
-  } catch (error) {
-    console.error("Trade konnte nicht ausgeführt werden:", error);
-    result = { ok: false, text: "Der Trade konnte nicht ausgeführt werden." };
-  }
-  if (!result.ok) {
-    return closeTrade(session, `Trade abgebrochen: ${result.text}`);
-  }
-  releaseTrade(session);
-  await session.message
-    .edit({
-      content: `<@${session.a.id}> ⇄ <@${session.b.id}>`,
-      embeds: [buildTradeEmbed(session, "Trade abgeschlossen.")],
-      components: [],
-      allowedMentions: { parse: [] },
-    })
-    .catch(function () {});
-  const textA = describeTradeSide(session.a, "Nichts").replace(/\n/g, ", ");
-  const textB = describeTradeSide(session.b, "Nichts").replace(/\n/g, ", ");
-  console.log(
-    `<@${session.a.id}> hat mit <@${session.b.id}> getauscht (${textA} gegen ${textB}).`,
-  );
-  await sendActionLog(
-    session.a.user,
-    "Trade System",
-    "Trade abgeschlossen",
-    `**Teilnehmer:** <@${session.a.id}> und <@${session.b.id}>\n**<@${session.a.id}> gibt:** ${textA}\n**<@${session.b.id}> gibt:** ${textB}`,
-  );
-  const ecoA = await getEcoData(session.a.id);
-  const ecoB = await getEcoData(session.b.id);
-  await sendTradeReceipt(session.a, session.b, ecoA.balance || 0);
-  await sendTradeReceipt(session.b, session.a, ecoB.balance || 0);
-}
-async function askTradeKekse(session, side, interaction) {
-  const modalId = `trade_kekse_${interaction.id}`;
-  const input = new TextInputBuilder()
-    .setCustomId("amount")
-    .setLabel("Anzahl Kekse (0 = keine)")
-    .setStyle(TextInputStyle.Short)
-    .setRequired(true)
-    .setMaxLength(12);
-  const shown = await interaction
-    .showModal(
-      new ModalBuilder()
-        .setCustomId(modalId)
-        .setTitle("Kekse anbieten")
-        .addComponents(new ActionRowBuilder().addComponents(input)),
-    )
-    .then(function () {
-      return true;
-    })
-    .catch(function () {
-      return false;
-    });
-  if (!shown) return;
-  const submitted = await interaction
-    .awaitModalSubmit({
-      time: 60000,
-      filter: function (i) {
-        return i.customId === modalId && i.user.id === interaction.user.id;
-      },
-    })
-    .catch(function () {
-      return null;
-    });
-  if (!submitted) return;
-  const amount = parseInt(
-    submitted.fields.getTextInputValue("amount").replace(/\./g, ""),
-    10,
-  );
-  const eco = await getEcoData(side.id);
-  if (!Number.isInteger(amount) || amount < 0 || amount > (eco.balance || 0)) {
-    return submitted
-      .reply({
-        content: `Ungültige Anzahl. Du hast ${formatNumber(eco.balance || 0)} Kekse.`,
-        flags: [MessageFlags.Ephemeral],
-      })
-      .catch(function () {});
-  }
-  await submitted.deferUpdate().catch(function () {});
-  await queueTradeStep(session, async function () {
-    if (session.closed || session.executing) return;
-    side.kekse = amount;
-    resetTradeReady(session);
-    await refreshTradeMessage(session);
-  });
-}
-async function askTradeItem(session, side, interaction) {
-  const inv = await readInventory(side.id);
-  const options = [];
-  for (const type of getTradeItemTypes()) {
-    const free = (inv.items[type] || 0) - (side.items[type] || 0);
-    if (free > 0) {
-      options.push({
-        label: clipText(
-          `${getTradeItemName(type)} (${formatNumber(free)}x frei)`,
-          100,
-        ),
-        value: type,
-      });
-    }
-  }
-  if (!options.length) {
-    return interaction
-      .reply({
-        content: "Du hast keine Items, die du noch anbieten kannst.",
-        flags: [MessageFlags.Ephemeral],
-      })
-      .catch(function () {});
-  }
-  const response = await interaction
-    .reply({
-      content: "Welches Item möchtest du anbieten?",
-      components: [
-        new ActionRowBuilder().addComponents(
-          new StringSelectMenuBuilder()
-            .setCustomId(`trade_pick_${interaction.id}`)
-            .setPlaceholder("Item auswählen")
-            .addOptions(options),
-        ),
-      ],
-      flags: [MessageFlags.Ephemeral],
-    })
-    .catch(function () {
-      return null;
-    });
-  if (!response) return;
-  const message = await interaction.fetchReply().catch(function () {
-    return null;
-  });
-  if (!message) return;
-  const picked = await message
-    .awaitMessageComponent({
-      componentType: ComponentType.StringSelect,
-      time: 60000,
-      filter: function (i) {
-        return i.user.id === interaction.user.id;
-      },
-    })
-    .catch(function () {
-      return null;
-    });
-  if (!picked) {
-    return interaction
-      .editReply({ content: "Auswahl abgelaufen.", components: [] })
-      .catch(function () {});
-  }
-  const type = picked.values[0];
-  const modalId = `trade_qty_${picked.id}`;
-  const input = new TextInputBuilder()
-    .setCustomId("amount")
-    .setLabel("Anzahl")
-    .setStyle(TextInputStyle.Short)
-    .setValue("1")
-    .setRequired(true)
-    .setMaxLength(6);
-  const shown = await picked
-    .showModal(
-      new ModalBuilder()
-        .setCustomId(modalId)
-        .setTitle(clipText(getTradeItemName(type), 45))
-        .addComponents(new ActionRowBuilder().addComponents(input)),
-    )
-    .then(function () {
-      return true;
-    })
-    .catch(function () {
-      return false;
-    });
-  if (!shown) return;
-  const submitted = await picked
-    .awaitModalSubmit({
-      time: 60000,
-      filter: function (i) {
-        return i.customId === modalId && i.user.id === interaction.user.id;
-      },
-    })
-    .catch(function () {
-      return null;
-    });
-  if (!submitted) return;
-  const amount = parseInt(submitted.fields.getTextInputValue("amount"), 10);
-  const fresh = await readInventory(side.id);
-  const available = (fresh.items[type] || 0) - (side.items[type] || 0);
-  if (!Number.isInteger(amount) || amount < 1 || amount > available) {
-    return submitted
-      .update({
-        content: `Ungültige Anzahl. Verfügbar: ${formatNumber(Math.max(0, available))}.`,
-        components: [],
-      })
-      .catch(function () {});
-  }
-  const added = await queueTradeStep(session, async function () {
-    if (session.closed || session.executing) return false;
-    side.items[type] = (side.items[type] || 0) + amount;
-    resetTradeReady(session);
-    await refreshTradeMessage(session);
-    return true;
-  });
-  await submitted
-    .update({
-      content: added
-        ? `${formatNumber(amount)}x ${getTradeItemName(type)} hinzugefügt.`
-        : "Der Trade ist bereits beendet.",
-      components: [],
-    })
-    .catch(function () {});
-}
-async function handleTradeButton(session, interaction, collector) {
-  const side = getTradeSide(session, interaction.user.id);
-  if (!side) {
-    return interaction
-      .reply({
-        content: "Das ist nicht dein Trade.",
-        flags: [MessageFlags.Ephemeral],
-      })
-      .catch(function () {});
-  }
-  if (session.closed || session.executing) {
-    return interaction
-      .reply({
-        content: "Der Trade ist bereits beendet.",
-        flags: [MessageFlags.Ephemeral],
-      })
-      .catch(function () {});
-  }
-  const id = interaction.customId;
-  if (id === "trade_cancel") {
-    await interaction.deferUpdate().catch(function () {});
-    session.endText = `${side.name} hat den Trade abgebrochen.`;
-    collector.stop("cancel");
-    return;
-  }
-  if (id === "trade_clear") {
-    await interaction.deferUpdate().catch(function () {});
-    await queueTradeStep(session, async function () {
-      if (session.closed || session.executing) return;
-      side.items = {};
-      side.kekse = 0;
-      resetTradeReady(session);
-      await refreshTradeMessage(session);
-    });
-    return;
-  }
-  if (id === "trade_ready") {
-    await interaction.deferUpdate().catch(function () {});
-    const start = await queueTradeStep(session, async function () {
-      if (session.closed || session.executing) return false;
-      if (isTradeEmpty(session)) {
-        await interaction
-          .followUp({
-            content: "Es wurde noch nichts angeboten.",
-            flags: [MessageFlags.Ephemeral],
-          })
-          .catch(function () {});
-        return false;
-      }
-      side.ready = !side.ready;
-      const both = session.a.ready && session.b.ready;
-      if (both) session.executing = true;
-      await refreshTradeMessage(session, both ? "Der Tausch läuft..." : null);
-      return both;
-    });
-    if (start) {
-      collector.stop("done");
-      await finishTrade(session);
-    }
-    return;
-  }
-  if (id === "trade_kekse") return askTradeKekse(session, side, interaction);
-  if (id === "trade_item") return askTradeItem(session, side, interaction);
-}
-function startTradeCollector(session) {
-  const collector = session.message.createMessageComponentCollector({
-    componentType: ComponentType.Button,
-    idle: TRADE_IDLE_MS,
-    time: TRADE_MAX_MS,
-  });
-  collector.on("collect", function (interaction) {
-    return handleTradeButton(session, interaction, collector).catch(
-      function (error) {
-        console.error("Fehler im Trade:", error);
-      },
-    );
-  });
-  collector.on("end", function (collected, reason) {
-    if (reason === "done") return;
-    closeTrade(
-      session,
-      session.endText || "Der Trade wurde wegen Inaktivität beendet.",
-    );
-  });
-}
-function initTrade(client) {
-  client.on("messageCreate", async function (msg) {
-    if (msg.author.bot || !msg.guild || !msg.member) return;
-    const match = msg.content.match(/^!trade(?:\s+(\S+))?\s*$/i);
-    if (!match) return;
-    const targetId = (match[1] || "").replace(/[<@!>]/g, "");
-    if (!/^\d{17,20}$/.test(targetId)) {
-      return denyReply(msg, "Nutzung: `!trade @User`");
-    }
-    if (targetId === msg.author.id) {
-      return denyReply(msg, "Du kannst nicht mit dir selbst handeln.");
-    }
-    const target = await msg.guild.members
-      .fetch(targetId)
-      .catch(function () {
-        return null;
-      });
-    if (!target || target.user.bot) {
-      return denyReply(msg, "User nicht gefunden.");
-    }
-    const ownError = await getAccountError(msg.member);
-    if (ownError) return denyReply(msg, ownError);
-    const targetError = await getAccountError(target, target.displayName);
-    if (targetError) return denyReply(msg, targetError);
-    if (tradeSessions.has(msg.author.id)) {
-      return denyReply(msg, "Du hast bereits einen offenen Trade.");
-    }
-    if (tradeSessions.has(target.id)) {
-      return denyReply(msg, `${target.displayName} ist gerade in einem Trade.`);
-    }
-    const session = {
-      a: createTradeSide(msg.member),
-      b: createTradeSide(target),
-      message: null,
-      command: msg,
-      queue: Promise.resolve(),
-      closed: false,
-      executing: false,
-      endText: null,
-    };
-    tradeSessions.set(session.a.id, session);
-    tradeSessions.set(session.b.id, session);
-    const invite = await msg.channel
-      .send({
-        content: `<@${target.id}>, <@${msg.author.id}> möchte mit dir handeln.`,
-        components: [
-          new ActionRowBuilder().addComponents(
-            new ButtonBuilder()
-              .setCustomId("trade_accept")
-              .setLabel("Annehmen")
-              .setStyle(ButtonStyle.Success),
-            new ButtonBuilder()
-              .setCustomId("trade_decline")
-              .setLabel("Ablehnen")
-              .setStyle(ButtonStyle.Danger),
-          ),
-        ],
-        allowedMentions: { users: [target.id] },
-      })
-      .catch(function () {
-        return null;
-      });
-    if (!invite) {
-      releaseTrade(session);
-      return;
-    }
-    session.message = invite;
-    console.log(
-      `<@${msg.author.id}> hat <@${target.id}> zu einem Trade eingeladen.`,
-    );
-    const collector = invite.createMessageComponentCollector({
-      componentType: ComponentType.Button,
-      time: TRADE_INVITE_MS,
-    });
-    collector.on("collect", async function (interaction) {
-      const isTarget = interaction.user.id === target.id;
-      const isStarter = interaction.user.id === msg.author.id;
-      if (!isTarget && !isStarter) {
-        return interaction
-          .reply({
-            content: "Das ist nicht dein Trade.",
-            flags: [MessageFlags.Ephemeral],
-          })
-          .catch(function () {});
-      }
-      if (interaction.customId === "trade_accept") {
-        if (!isTarget) {
-          return interaction
-            .reply({
-              content: "Nur der eingeladene User kann annehmen.",
-              flags: [MessageFlags.Ephemeral],
-            })
-            .catch(function () {});
-        }
-        collector.stop("accepted");
-        await interaction
-          .update({
-            content: `<@${session.a.id}> ⇄ <@${session.b.id}>`,
-            embeds: [buildTradeEmbed(session)],
-            components: buildTradeRows(),
-            allowedMentions: { parse: [] },
-          })
-          .catch(function () {});
-        startTradeCollector(session);
-        return;
-      }
-      session.endText = isTarget
-        ? `${target.displayName} hat den Trade abgelehnt.`
-        : `${msg.member.displayName} hat die Anfrage zurückgezogen.`;
-      await interaction.deferUpdate().catch(function () {});
-      collector.stop("declined");
-    });
-    collector.on("end", function (collected, reason) {
-      if (reason === "accepted") return;
-      closeTrade(
-        session,
-        session.endText || "Die Trade-Anfrage ist abgelaufen.",
-      );
-    });
-  });
 }
 const payallBusy = new Set();
 const userLocks = new Map();
@@ -2226,7 +1443,7 @@ function withUserLock(userId, task) {
   const run = previous.then(function () {
     return task();
   });
-  const tail = run.catch(function () {});
+  const tail = run.catch(noop);
   userLocks.set(userId, tail);
   tail.then(function () {
     if (userLocks.get(userId) === tail) userLocks.delete(userId);
@@ -2249,7 +1466,7 @@ async function performSteal(guild, thiefMember) {
   if (!thiefMember.roles.cache.has(config.roles.economy)) {
     return {
       ok: false,
-      text: "Du benötigst ein registriertes Bankkonto um diese Funktion nutzen zu können. (\`!bank create\`)",
+      text: ACCOUNT_REQUIRED_TEXT,
     };
   }
   if (stealBusy.has(thiefId)) {
@@ -2258,7 +1475,7 @@ async function performSteal(guild, thiefMember) {
   stealBusy.add(thiefId);
   try {
     const today = new Date().toLocaleDateString("de-DE", {
-      timeZone: "Europe/Berlin",
+      timeZone: TIMEZONE,
     });
     const thiefCheck = await getEcoData(thiefId);
     if (thiefCheck.blocked) {
@@ -2589,7 +1806,7 @@ async function playHighLow(userId, betAmount, startBalance, limitText, reply) {
   collector.on("collect", (interaction) => {
     chain = chain
       .then(async () => {
-        await interaction.deferUpdate().catch(() => {});
+        await interaction.deferUpdate().catch(noop);
         if (over) return;
         if (interaction.customId === `hl_cashout_${userId}`) {
           if (streak > 0) {
@@ -2614,7 +1831,7 @@ async function playHighLow(userId, betAmount, startBalance, limitText, reply) {
               embeds: [buildRunning("Unentschieden, neue Karte.")],
               components: [buildRow()],
             })
-            .catch(() => {});
+            .catch(noop);
         } else if (won) {
           streak++;
           multiplier = parseFloat((multiplier + 0.5).toFixed(2));
@@ -2626,7 +1843,7 @@ async function playHighLow(userId, betAmount, startBalance, limitText, reply) {
               ],
               components: [buildRow()],
             })
-            .catch(() => {});
+            .catch(noop);
         } else {
           over = true;
           collector.stop("wrong");
@@ -2654,7 +1871,7 @@ async function playHighLow(userId, betAmount, startBalance, limitText, reply) {
                   "Die Auszahlung ist fehlgeschlagen. Bitte erstelle ein Ticket.",
                 components: [],
               })
-              .catch(() => {});
+              .catch(noop);
             return;
           }
           const net = total - betAmount;
@@ -2684,7 +1901,7 @@ async function playHighLow(userId, betAmount, startBalance, limitText, reply) {
               ],
               components: [],
             })
-            .catch(() => {});
+            .catch(noop);
         }),
       )
       .catch((error) => {
@@ -2747,15 +1964,12 @@ async function playCrash(userId, betAmount, startBalance, reply) {
     collector.stop("done");
     crashGames.delete(userId);
     const total = cashedAt === null ? 0 : Math.floor(betAmount * cashedAt);
-    const fresh = await withUserLock(userId, async function () {
-    	const data = await getEcoData(userId);
-    	if (total > 0) {
-    		data.balance = (data.balance || 0) + total;
-        	await logTransaction(userId, total, "plus", "Casino Crash");
-        	await setEcoData(userId, data);
-   		}
-      return data;
-    });
+    const fresh = await getEcoData(userId);
+    if (total > 0) {
+      fresh.balance = (fresh.balance || 0) + total;
+      await logTransaction(userId, total, "plus", "Casino Crash");
+      await setEcoData(userId, fresh);
+    }
     const net = total - betAmount;
     console.log(
       `<@${userId}> hat den Crash beendet (${net >= 0 ? "+" : ""}${net} Kekse).`,
@@ -2783,7 +1997,7 @@ async function playCrash(userId, betAmount, startBalance, reply) {
         ],
         components: [],
       })
-      .catch(function () {});
+      .catch(noop);
   }
   collector.on("collect", async function (interaction) {
     if (finished) {
@@ -2792,11 +2006,11 @@ async function playCrash(userId, betAmount, startBalance, reply) {
           content: "Zu spät - das Spiel ist bereits beendet!",
           flags: [MessageFlags.Ephemeral],
         })
-        .catch(function () {});
+        .catch(noop);
       return;
     }
     const cashedAt = multiplier;
-    interaction.deferUpdate().catch(function () {});
+    interaction.deferUpdate().catch(noop);
     await finish(cashedAt, false);
   });
   collector.on("end", async function (collected, reason) {
@@ -2811,7 +2025,7 @@ async function playCrash(userId, betAmount, startBalance, reply) {
     }
     await gameMsg
       .edit({ embeds: [buildRunning()], components: [buildRow()] })
-      .catch(function () {});
+      .catch(noop);
   }, 1500);
 }
 async function playBlackjack(userId, betAmount, startBalance, reply) {
@@ -2931,7 +2145,7 @@ async function playBlackjack(userId, betAmount, startBalance, reply) {
     time: 60000,
   });
   collector.on("collect", async (interaction) => {
-    await interaction.deferUpdate().catch(() => {});
+    await interaction.deferUpdate().catch(noop);
     if (interaction.customId === "bj_hit") {
       playerHand.push(deck.pop());
       if (score(playerHand) >= 21) {
@@ -2939,7 +2153,7 @@ async function playBlackjack(userId, betAmount, startBalance, reply) {
       } else {
         await gameMsg
           .edit({ embeds: [buildView(false)], components: [buildRow()] })
-          .catch(() => {});
+          .catch(noop);
       }
     } else if (interaction.customId === "bj_stand") {
       collector.stop("stand");
@@ -2967,9 +2181,7 @@ async function playBlackjack(userId, betAmount, startBalance, reply) {
         status = "Unentschieden! Du erhältst deinen Einsatz zurück.";
       }
     }
-    const balance = await withUserLock(userId, function () {
-      return credit(total);
-    });
+    const balance = await credit(total);
     console.log(
       `<@${userId}> hat Blackjack gespielt (${total - betAmount >= 0 ? "+" : ""}${total - betAmount} Kekse).`,
     );
@@ -2978,7 +2190,7 @@ async function playBlackjack(userId, betAmount, startBalance, reply) {
         embeds: [buildView(true, status, total, balance)],
         components: [],
       })
-      .catch(() => {});
+      .catch(noop);
   });
 }
 export async function initEconomySystem(client) {
@@ -3011,7 +2223,7 @@ export async function initEconomySystem(client) {
         .lean();
       const embed = new EmbedBuilder()
         .setTitle(":trophy: Top 5 Balance")
-        .setColor("#ffffff")
+        .setColor(EMBED_COLOR)
         .setDescription(
           sorted
             .map(
@@ -3027,7 +2239,6 @@ export async function initEconomySystem(client) {
       return msg.reply({ embeds: [embed] });
     }
     if (command === "!daily") {
-	  if (msg.channel.id !== config.channels.bot) return msg.reply(`Du kannst diesen Befehl nur in <#${config.channels.bot}> nutzen.`);
       const result = await claimDaily(msg.member);
       console.log(`Reply ${msg.author.username}: ${result.text}`);
       return msg.reply({
@@ -3039,7 +2250,7 @@ export async function initEconomySystem(client) {
       if (!msg.member.roles.cache.has(config.roles.economy)) {
         return denyReply(
           msg,
-          "Du benötigst ein registriertes Bankkonto um diese Funktion nutzen zu können. (`!bank create`)",
+          ACCOUNT_REQUIRED_TEXT,
         );
       }
       const streakData = await getEcoData(msg.author.id);
@@ -3047,7 +2258,6 @@ export async function initEconomySystem(client) {
       return msg.reply({ embeds: [buildStreakEmbed(msg.member, streakData)] });
     }
     if (command === "!steal") {
-	  if (msg.channel.id !== config.channels.bot) return msg.reply(`Du kannst diesen Befehl nur in <#${config.channels.bot}> nutzen.`);
       const result = await performSteal(msg.guild, msg.member);
       console.log(`Reply ${msg.author.username}: ${result.text}`);
       return msg.reply({ content: result.text });
@@ -3072,7 +2282,7 @@ export async function initEconomySystem(client) {
         .setDescription(
           `${description}\n\nKlicke auf den Button, um deine täglichen Kekse abzuholen. Du kannst diese auch mit \`!daily\` abholen.`,
         )
-        .setColor(0xffffff);
+        .setColor(EMBED_COLOR);
       const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId(`daily_claim_${setupId}`)
@@ -3082,7 +2292,7 @@ export async function initEconomySystem(client) {
       );
       await msg.channel.send({ embeds: [embed], components: [row] });
       console.log(`Neues Daily Setup erstellt. (daily_claim_${setupId})`);
-      return msg.delete().catch(() => {});
+      return msg.delete().catch(noop);
     }
     if (command === "!shop_setup") {
       if (msg.author.id !== config.users.sysadmin)
@@ -3106,7 +2316,7 @@ export async function initEconomySystem(client) {
       const shopEmbed = new EmbedBuilder()
         .setTitle(`🛒 Kekse Shop`)
         .setDescription(description)
-        .setColor(0xffffff)
+        .setColor(EMBED_COLOR)
         .addFields(
           {
             name: "🎉 Double Chance Giveaway",
@@ -3376,7 +2586,7 @@ export async function initEconomySystem(client) {
           console.log(`Herausforderung abgebrochen.`);
           challengeMsg
             .edit({ content: "Die Anfrage ist abgelaufen.", components: [] })
-            .catch(() => {});
+            .catch(noop);
         }
       });
     }
@@ -3597,7 +2807,7 @@ export async function initEconomySystem(client) {
           console.log(`Herausforderung abgebrochen.`);
           inviteMsg
             .edit({ content: "Die Anfrage ist abgelaufen.", components: [] })
-            .catch(() => {});
+            .catch(noop);
         }
       });
     }
@@ -3609,7 +2819,7 @@ export async function initEconomySystem(client) {
         );
         return msg.reply({
           content:
-            "Du benötigst ein registriertes Bankkonto um diese Funktion nutzen zu können. (\`!bank create\`)",
+            ACCOUNT_REQUIRED_TEXT,
           flags: [MessageFlags.Ephemeral],
         });
       }
@@ -3626,7 +2836,7 @@ export async function initEconomySystem(client) {
       if (userData.blocked) {
         console.log(`Reply ${msg.author.username}: Dein Konto ist gesperrt.`);
         return msg.reply({
-          content: "Dein Konto ist gesperrt.",
+          content: ACCOUNT_BLOCKED_TEXT,
           flags: [MessageFlags.Ephemeral],
         });
       }
@@ -3863,7 +3073,7 @@ export async function initEconomySystem(client) {
             : "";
           await jackpotState.announceMessage
             .edit({ embeds: [buildJackpotEmbed(extra)] })
-            .catch(() => {});
+            .catch(noop);
         }
         if (!jackpotState.countdownTimer) {
           const drawTime = Date.now() + 5 * 60 * 1000;
@@ -3877,7 +3087,7 @@ export async function initEconomySystem(client) {
                   ),
                 ],
               })
-              .catch(() => {});
+              .catch(noop);
           }
           jackpotState.countdownTimer = setTimeout(
             () => runJackpotDraw(msg.channel),
@@ -3955,7 +3165,7 @@ export async function initEconomySystem(client) {
             .setDescription(
               `**${multiplier.toFixed(2)}x** - Steigt noch…\n\nEinsatz: **${betAmount} Kekse**\nMöglicher Gewinn: **${Math.floor(betAmount * multiplier)} Kekse**\n\nDrücke **Cash Out** vor dem Crash!`,
             )
-            .setColor(0xffffff);
+            .setColor(EMBED_COLOR);
         };
         console.log(`Reply ${msg.author.username}: [crash]`);
         const gameMsg = await msg.reply({
@@ -3983,7 +3193,7 @@ export async function initEconomySystem(client) {
                 content: "Zu spät - das Spiel ist bereits beendet!",
                 flags: [MessageFlags.Ephemeral],
               })
-              .catch(() => {});
+              .catch(noop);
             return;
           }
           game.cashedOut = true;
@@ -4005,7 +3215,7 @@ export async function initEconomySystem(client) {
               embeds: [crashEmbed(false, game.cashedAtMultiplier)],
               components: [],
             })
-            .catch(() => {});
+            .catch(noop);
         });
         intervalHandle = setInterval(async () => {
           const game = crashGames.get(msg.author.id);
@@ -4021,12 +3231,12 @@ export async function initEconomySystem(client) {
             console.log(`Crash beendet.`);
             await gameMsg
               .edit({ embeds: [crashEmbed(true)], components: [] })
-              .catch(() => {});
+              .catch(noop);
             return;
           }
           await gameMsg
             .edit({ embeds: [crashEmbed()], components: [cashoutRow()] })
-            .catch(() => {});
+            .catch(noop);
         }, 1500);
         collector.on("end", async (collected, reason) => {
           if (reason === "time") {
@@ -4036,7 +3246,7 @@ export async function initEconomySystem(client) {
               crashGames.delete(msg.author.id);
               await gameMsg
                 .edit({ embeds: [crashEmbed(true)], components: [] })
-                .catch(() => {});
+                .catch(noop);
             }
           }
         });
@@ -4072,7 +3282,7 @@ export async function initEconomySystem(client) {
           });
         }
         const todayStr = new Date().toLocaleDateString("de-DE", {
-          timeZone: "Europe/Berlin",
+          timeZone: TIMEZONE,
         });
         if (userData.hl_cooldown_date !== todayStr) {
           userData.hl_cooldown_date = todayStr;
@@ -4212,7 +3422,7 @@ export async function initEconomySystem(client) {
           const data = await getEcoData(targetUser.id);
           const dmEmbed = new EmbedBuilder()
             .setTitle(`Konto-Details von ${targetUser.username}`)
-            .setColor(0xffffff)
+            .setColor(EMBED_COLOR)
             .addFields(
               { name: "User ID", value: data.userId || targetUser.id },
               { name: "Discord Name", value: data.username || "Kein Name" },
@@ -4224,8 +3434,8 @@ export async function initEconomySystem(client) {
               { name: "Gesperrt?", value: data.blocked ? "Ja" : "Nein" },
             );
           console.log(`Reply ${msg.author.username}: [bank see]`);
-          await msg.author.send({ embeds: [dmEmbed] }).catch(() => {});
-          return msg.delete().catch(() => {});
+          await msg.author.send({ embeds: [dmEmbed] }).catch(noop);
+          return msg.delete().catch(noop);
         }
         if (targetUser) {
           targetId = targetUser.id;
@@ -4262,10 +3472,10 @@ export async function initEconomySystem(client) {
             },
             { name: "Neuer Kontostand", value: `${currentBalance} Kekse` },
           )
-          .setColor(0xffffff);
-        await msg.author.send({ embeds: [logEmbed] }).catch(() => {});
+          .setColor(EMBED_COLOR);
+        await msg.author.send({ embeds: [logEmbed] }).catch(noop);
         console.log(`Reply ${msg.author.username}: [Konto-Aktualisierung]`);
-        return msg.delete().catch(() => {});
+        return msg.delete().catch(noop);
       }
       if (subCommand === "create") {
         if (hasEcoRole) {
@@ -4292,15 +3502,15 @@ export async function initEconomySystem(client) {
           components: [row],
         });
         setTimeout(() => {
-          reply.delete().catch(() => {});
-          msg.delete().catch(() => {});
+          reply.delete().catch(noop);
+          msg.delete().catch(noop);
         }, 30000);
         return;
       }
       if (subCommand === "help") {
         const helpEmbed = new EmbedBuilder()
           .setTitle(":bank: Bank-System Hilfe")
-          .setColor(0xffffff)
+          .setColor(EMBED_COLOR)
           .setDescription("Hier findest du alle verfügbaren Bank-Befehle:")
           .addFields(
             {
@@ -4339,7 +3549,7 @@ export async function initEconomySystem(client) {
           return msg.reply({ content: "Nutzung: `!bank pay @User <Betrag>`" });
         }
         if (userData.blocked) {
-          return denyReply(msg, "Dein Konto ist gesperrt.");
+          return denyReply(msg, ACCOUNT_BLOCKED_TEXT);
         }
         if (targetUserId === msg.author.id) {
           console.log(
@@ -4395,7 +3605,7 @@ export async function initEconomySystem(client) {
             name: "Neuer Kontostand",
             value: `${userData.balance} Kekse`,
           })
-          .setColor(0xffffff);
+          .setColor(EMBED_COLOR);
         const getEmbed = new EmbedBuilder()
           .setTitle("Kekse erhalten!")
           .setDescription(
@@ -4405,7 +3615,7 @@ export async function initEconomySystem(client) {
             name: "Neuer Kontostand",
             value: `${targetData.balance} Kekse`,
           })
-          .setColor(0xffffff);
+          .setColor(EMBED_COLOR);
         console.log(`Reply ${msg.author.username}: [pay]`);
         await msg.reply({
           embeds: [payEmbed],
@@ -4428,7 +3638,7 @@ export async function initEconomySystem(client) {
         if (!hasEcoRole) {
           return denyReply(
             msg,
-            "Du benötigst ein registriertes Bankkonto um diese Funktion nutzen zu können. (\`!bank create\`)",
+            ACCOUNT_REQUIRED_TEXT,
           );
         }
         if (payallBusy.has(msg.author.id)) {
@@ -4455,7 +3665,7 @@ export async function initEconomySystem(client) {
         };
         const senderData = await getEcoData(msg.author.id);
         if (senderData.blocked) {
-          return denyReply(msg, "Dein Konto ist gesperrt.");
+          return denyReply(msg, ACCOUNT_BLOCKED_TEXT);
         }
         const preview = await loadRecipients();
         if (!preview.length)
@@ -4511,7 +3721,7 @@ export async function initEconomySystem(client) {
           ) {
             return confirmMsg
               .edit({ content: "Die Überweisung wurde abgebrochen." })
-              .catch(function () {});
+              .catch(noop);
           }
           sender.balance = (sender.balance || 0) - total;
           await setEcoData(msg.author.id, sender);
@@ -4545,14 +3755,14 @@ export async function initEconomySystem(client) {
               content: `<@${msg.author.id}> hat **${amount} Kekse** an **${recipients.length} Konten** überwiesen`,
               allowedMentions: { parse: [] },
             })
-            .catch(function () {});
+            .catch(noop);
         });
         collector.on("end", function (collected, reason) {
           payallBusy.delete(msg.author.id);
           if (reason === "time") {
             confirmMsg
               .edit({ content: "Die Anfrage ist abgelaufen.", components: [] })
-              .catch(function () {});
+              .catch(noop);
           }
         });
         return;
@@ -4591,7 +3801,7 @@ export async function initEconomySystem(client) {
         }
         const userName = msg.author;
         if (msg.content.startsWith("!bank")) {
-          await msg.delete().catch(() => {});
+          await msg.delete().catch(noop);
           console.log(
             `Send ${msg.author.username}: Dein aktueller Kontostand beträgt: ${userData.balance} Kekse.`,
           );
@@ -4727,7 +3937,7 @@ export async function initEconomySystem(client) {
               `Reply ${interaction.user.username}: Dein Konto ist gesperrt.`,
             );
             return interaction.reply({
-              content: "Dein Konto ist gesperrt.",
+              content: ACCOUNT_BLOCKED_TEXT,
               flags: MessageFlags.Ephemeral,
             });
           }
@@ -4764,7 +3974,7 @@ export async function initEconomySystem(client) {
               `Reply ${interaction.user.username}: Dein Konto ist gesperrt.`,
             );
             return interaction.reply({
-              content: "Dein Konto ist gesperrt.",
+              content: ACCOUNT_BLOCKED_TEXT,
               flags: MessageFlags.Ephemeral,
             });
           }
@@ -4793,7 +4003,7 @@ export async function initEconomySystem(client) {
           }
           const price = getRankPrice(data.balance || 0, rank, xpData.xp || 0);
           const embed = new EmbedBuilder()
-            .setColor(0xffffff)
+            .setColor(EMBED_COLOR)
             .setTitle("Rang-Upgrade")
             .setDescription(
               `Nächster Rang: **${next.name}**\nPreis: **${formatNumber(price)} Kekse**\nDein Kontostand: ${formatNumber(data.balance || 0)} Kekse`,
@@ -4877,7 +4087,7 @@ export async function initEconomySystem(client) {
         const freshData = (await getEcoData(interaction.user.id)) || {};
         if (freshData.blocked) {
           return respond({
-            content: "Dein Konto ist gesperrt.",
+            content: ACCOUNT_BLOCKED_TEXT,
             flags: MessageFlags.Ephemeral,
           });
         }
@@ -4894,7 +4104,7 @@ export async function initEconomySystem(client) {
         }
         if (!confirmed) {
           const confirmEmbed = new EmbedBuilder()
-            .setColor(0xffffff)
+            .setColor(EMBED_COLOR)
             .setTitle("Kaufbestätigung")
             .setDescription(
               `Item: **${item.name}**\nPreis: **${formatNumber(price)} Kekse**\nDein Kontostand: ${formatNumber(balance)} Kekse\nNach dem Kauf: ${formatNumber(balance - price)} Kekse`,
@@ -4988,7 +4198,7 @@ export async function initEconomySystem(client) {
         const data = (await getEcoData(interaction.user.id)) || {};
         if (data.blocked) {
           return interaction.reply({
-            content: "Dein Konto ist gesperrt.",
+            content: ACCOUNT_BLOCKED_TEXT,
             flags: MessageFlags.Ephemeral,
           });
         }
@@ -5049,24 +4259,24 @@ export async function initEconomySystem(client) {
           blocked: userData.blocked === true,
           claimedDailies: userData.claimedDailies || {},
         };
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-		await setEcoData(interaction.user.id, accountData);
-		const member = await interaction.guild.members
-  		.fetch(interaction.user.id)
-  		.catch(() => null);
-		if (member) {
-  		await member.roles.add(config.roles.economy).catch(() => {});
-		}
-		console.log(`<@${interaction.user.id}> hat ein Konto erstellt.`);
-		await interaction.editReply({
-  		content: `Dein Konto wurde erfolgreich angelegt!\n**Minecraft-Name:** ${mcUsername}\n**Startguthaben:** 100 Kekse\nDu hast nun Zugriff auf dein Konto mit \`!bank\`.`,
-		});
+        await setEcoData(interaction.user.id, accountData);
+        const member = await interaction.guild.members
+          .fetch(interaction.user.id)
+          .catch(returnNull);
+        if (member) {
+          await member.roles.add(config.roles.economy).catch(noop);
+        }
+        console.log(`<@${interaction.user.id}> hat ein Konto erstellt.`);
+        await interaction.reply({
+          content: `Dein Konto wurde erfolgreich angelegt!\n**Minecraft-Name:** ${mcUsername}\n**Startguthaben:** 100 Kekse\nDu hast nun Zugriff auf dein Konto mit \`!bank\`.`,
+          flags: MessageFlags.Ephemeral,
+        });
       }
     }
   }
 }
 export async function wage(force = false) {
-  const now = new Date(new Date().toLocaleString("en-US", { timeZone: "Europe/Berlin" }));
+  const now = new Date(new Date().toLocaleString("en-US", { timeZone: TIMEZONE }));
   const aktuellerMonat = now.getMonth();
   const istErzwungen = force === true;
   if (istErzwungen) {
@@ -5161,13 +4371,13 @@ async function handleSystemCommand(client) {
       return message.reply("System-Befehle: `restart`, `update`, `stop`");
     }
     try {
-      await message.delete().catch(() => {});
+      await message.delete().catch(noop);
       if (subCommand === "restart") {
         const statusMsg = await message.channel.send(
           "Bot wird neu gestartet...",
         );
         await statusMsg.edit("Bot wurde neu gestartet.");
-        setTimeout(() => statusMsg.delete().catch(() => {}), 3000);
+        setTimeout(() => statusMsg.delete().catch(noop), 3000);
         const { stdout } = await execPromise("pm2 restart Kekse-Bot");
         console.log(stdout);
       } else if (subCommand === "update") {
@@ -5177,7 +4387,7 @@ async function handleSystemCommand(client) {
         const { stdout: gitOut } = await execPromise("git pull");
         console.log(gitOut);
         await statusMsg.edit("Update wurde durchgeführt.");
-        setTimeout(() => statusMsg.delete().catch(() => {}), 3000);
+        setTimeout(() => statusMsg.delete().catch(noop), 3000);
         const { stdout: pm2Out } = await execPromise(
           "pm2 restart Kekse-Bot && pm2 status",
         );
@@ -5185,14 +4395,14 @@ async function handleSystemCommand(client) {
       } else if (subCommand === "stop") {
         const statusMsg = await message.channel.send("Bot wird gestoppt...");
         await statusMsg.edit("Bot wurde gestoppt.");
-        setTimeout(() => statusMsg.delete().catch(() => {}), 3000);
+        setTimeout(() => statusMsg.delete().catch(noop), 3000);
         const { stdout } = await execPromise("pm2 stop Kekse-Bot");
         console.log(stdout);
       }
     } catch (error) {
       console.error(error);
       const errorMsg = await message.channel.send("Fehler bei der Ausführung.");
-      setTimeout(() => errorMsg.delete().catch(() => {}), 3000);
+      setTimeout(() => errorMsg.delete().catch(noop), 3000);
     }
   });
 }
@@ -5249,13 +4459,7 @@ if (cmd === 'marathon') {
                     await animMessage.edit(renderFrame(currentStep, true));
                     const data = await getEcoData(msg.author.id);
                     data.balance += 10;
-					if (!data.username || data.blocked) {
-                        await msg.reply('Du benötigst ein aktives Bankkonto.');
-                        isMarathonRunning = false;
-                        return;
-                    }
-                    data.balance = (data.balance || 0) + 10;
-					await setEcoData(msg.author.id, data);
+                    await setEcoData(msg.author.id, data);
                     await logTransaction(msg.author.id, 10, "plus", `AdminFun (Marathon)`);
                     await msg.reply('Du hast 10 Kekse gefunden!');
                     isMarathonRunning = false;
@@ -5270,7 +4474,7 @@ if (cmd === 'marathon') {
     }
   }
     if (cmd === "time") {
-      return msg.reply(`UTC: ${new Date().toLocaleString("de-DE", { timeZone: "UTC" })}\nDeutschland: ${new Date().toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}`);
+      return msg.reply(`UTC: ${new Date().toLocaleString("de-DE", { timeZone: "UTC" })}\nDeutschland: ${new Date().toLocaleString("de-DE", { timeZone: TIMEZONE })}`);
     }
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const activeOvens = new Set();
@@ -5316,29 +4520,6 @@ if (cmd === "oven") {
     }
   });
 }
-export function clean(client) {
-	const commands = ["help", "ping", "time", "party", "marathon", "oven", "system", "bank", "daily", "daily_setup", "streak", "steal", "leaderboard", "inventory", "trade", "shop_setup", "wage", "coinflip", "ssp", "casino", "top", "highscore", "set_number", "timeout", "untimeout", "kick", "ban", "unban", "warn", "warns", "warn_remove", "member", "clear", "send", "changelog", "embed", "dm", "reply", "setup_dashboardInfo", "setup_verify", "setup_rules", "moveadmin", "ticket_panel", "close", "delete", "block", "giveaway", "backups", "refund", "refunds", "remind", "bugreport", "setup_advent2026"];
-	const escaped = commands
-	.sort((a, b) => b.length - a.length)
-	.map(item => item.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-	const validCommandRegex = new RegExp(`^!(${escaped.join('|')})(?:\\s|$)`, 'i');
-	client.on("messageCreate", async (msg) => {
-		if (msg.author.bot || !msg.guild) return;
-		if (!msg.content.startsWith("!") || /^![!?.\s]*$/.test(msg.content)) return;
-		if (!validCommandRegex.test(msg.content)) {
-			msg.reply("Ungültiger Befehl. (→ `!help`)").then((reply) => {
-				setTimeout(() => {
-					reply.delete().catch(() => {});
-					if (msg.deletable) {
-						msg.delete().catch(() => {});
-					}
-				}, 15000);
-			});
-			return;
-		}
-		return;
-	});
-}
 export async function wither(client) {
   const inactivity = 14 * 24 * 60 * 60 * 1000;
   const interval = 24 * 60 * 60 * 1000;
@@ -5369,7 +4550,7 @@ export async function wither(client) {
   };
   client.on("messageCreate", async (msg) => {
     if (msg.author.bot || !msg.guild || msg.guild.id !== GUILD_ID) return;
-    await markActivity(msg.author.id).catch(() => {});
+    await markActivity(msg.author.id).catch(noop);
   });
   const applyWither = async () => {
     const StorageModel = mongoose.model("BotStorage");
@@ -5402,8 +4583,8 @@ export async function wither(client) {
         if (!data.witherNotified && data.witherLossTotal >= data.witherLossBase * 0.1) {
           data.witherNotified = true;
           await setEcoData(userId, data);
-          const user = await client.users.fetch(userId).catch(() => null);
-          if (user) await user.send("10% deiner Kekse sind bereits vergammelt, da du seit längerer Zeit inaktiv bist.").catch(() => {});
+          const user = await client.users.fetch(userId).catch(returnNull);
+          if (user) await user.send("10% deiner Kekse sind bereits vergammelt, da du seit längerer Zeit inaktiv bist.").catch(noop);
         }
       }).catch((error) => console.error("Wither-Fehler:", error));
     }
@@ -5439,13 +4620,13 @@ const rewards = [
 {type:"special",text:"10.000 Kekse, 1x VIP-Rolle (7d), 1x Weihnachts-Keks 2026"}
 ];
 const getDay=()=>{
-const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Berlin",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());
+const parts=new Intl.DateTimeFormat("en-CA",{timeZone: TIMEZONE,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());
 const values=Object.fromEntries(parts.map(p=>[p.type,p.value]));
 return values.year==="2026"&&values.month==="12"?Number(values.day):0;
 };
 const buildPanel=(day)=>{
 const getDate=()=>{
-const parts=new Intl.DateTimeFormat("de-DE",{timeZone:"Europe/Berlin",day:"2-digit",month:"2-digit",year:"numeric"}).format(new Date());
+const parts=new Intl.DateTimeFormat("de-DE",{timeZone: TIMEZONE,day:"2-digit",month:"2-digit",year:"numeric"}).format(new Date());
 return parts;
 };
 const formatReward=(i)=>{
@@ -5454,44 +4635,38 @@ return i+1<day?`**${num}** | \`${rewards[i].text}\``:`**${num}** | \`Geschlossen
 };
 const first=rewards.slice(0,12).map((r,i)=>formatReward(i)).join("\n");
 const second=rewards.slice(12,24).map((r,i)=>formatReward(i+12)).join("\n");
-const embed=new EmbedBuilder().setColor(0xffffff).setTitle("🎄 Adventskalender 2026").setDescription(`**Heute:** ${getDate()}`).addFields({name:"Türchen:",value:first,inline:true},{name:"\u200B",value:second,inline:true}).setFooter({text:"Kekse Clan | Weihnachten 2026"});
+const embed=new EmbedBuilder().setColor(EMBED_COLOR).setTitle("🎄 Adventskalender 2026").setDescription(`**Heute:** ${getDate()}`).addFields({name:"Türchen:",value:first,inline:true},{name:"\u200B",value:second,inline:true}).setFooter({text:"Kekse Clan | Weihnachten 2026"});
 const row=new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("advent2026_claim").setLabel(day>=1&&day<=24?`Türchen ${day} öffnen`:"Adventskalender öffnen").setStyle(ButtonStyle.Success));
 return {embeds:[embed],components:[row]};
 };
 const panelKey="advent2026_panel";
 const panelData=await dbGet("economy",panelKey);
 if(panelData){
-const panelChannel=await client.channels.fetch(panelData.channelId).catch(()=>null);
+const panelChannel=await client.channels.fetch(panelData.channelId).catch(returnNull);
 if(panelChannel){
-const panelMessage=await panelChannel.messages.fetch(panelData.messageId).catch(()=>null);
-if(panelMessage) await panelMessage.edit(buildPanel(getDay())).catch(()=>{});
+const panelMessage=await panelChannel.messages.fetch(panelData.messageId).catch(returnNull);
+if(panelMessage) await panelMessage.edit(buildPanel(getDay())).catch(noop);
 }
 }
 const messageHandler=async msg=>{
 if(msg.author.bot||!msg.guild||msg.content.trim()!=="!setup_advent2026")return;
-if(msg.author.id!==config.users.sysadmin)return;
 const existing=await dbGet("economy",panelKey);
 if(existing)return msg.reply("Das Adventskalender-Panel wurde bereits erstellt.");
 const panel=await msg.channel.send(buildPanel(getDay()));
 await dbSet("economy",panelKey,{channelId:msg.channel.id,messageId:panel.id});
 await msg.reply("Das Adventskalender-Panel wurde erstellt und gespeichert.");
 };
-async function buttonHandler(interaction){
+const buttonHandler=async interaction=>{
 if(!interaction.isButton()||interaction.customId!=="advent2026_claim")return;
-return withUserLock(interaction.user.id,function(){
-return claimAdvent(interaction);
-});
-}
-async function claimAdvent(interaction){
 const today=getDay();
 const panelInfo=await dbGet("economy",panelKey);
 if(panelInfo&&interaction.message.id===panelInfo.messageId){
-await interaction.message.edit(buildPanel(today)).catch(()=>{});
+await interaction.message.edit(buildPanel(today)).catch(noop);
 }
 if(today<1||today>24)return interaction.reply({content:"Der Adventskalender ist derzeit nicht verfügbar.",flags:MessageFlags.Ephemeral});
 if(!interaction.guild)return;
 const userId=interaction.user.id;
-const member=await interaction.guild.members.fetch(userId).catch(()=>null);
+const member=await interaction.guild.members.fetch(userId).catch(returnNull);
 if(!member||!member.roles.cache.has(config.roles.economy))return interaction.reply({content:"Du benötigst ein registriertes Kekse-Konto, um das Türchen zu öffnen.",flags:MessageFlags.Ephemeral});
 const eco=await getEcoData(userId);
 if(!eco||eco.blocked)return interaction.reply({content:"Dein Konto ist gesperrt oder nicht verfügbar.",flags:MessageFlags.Ephemeral});
@@ -5507,11 +4682,8 @@ if(!eco.username)eco.username=interaction.user.username;
 await setEcoData(userId,eco);
 await logTransaction(userId,reward.amount,"plus",`Adventskalender 2026 - Türchen ${today}`);
 }
-if(reward.type==="xp")await addXP(userId,reward.amount,client,`Adventskalender 2026 - Türchen ${today}`);
-if(reward.type==="item"){
-await updateInventory(userId,inv=>{inv.items[reward.item]=(inv.items[reward.item]||0)+reward.amount;});
-await logInventory(userId,getTradeItemName(reward.item),reward.amount,"plus",`Adventskalender 2026 - Türchen ${today}`);
-}
+if(reward.type==="xp")await addXP(userId,reward.amount,client);
+if(reward.type==="item")await updateInventory(userId,inv=>{inv.items[reward.item]=(inv.items[reward.item]||0)+reward.amount;});
 if(today===24){
 eco.balance=(eco.balance||0)+10000;
 if(!eco.userId)eco.userId=userId;
@@ -5520,8 +4692,6 @@ await setEcoData(userId,eco);
 await logTransaction(userId,10000,"plus","Adventskalender 2026 - Türchen 24");
 await updateInventory(userId,inv=>{inv.items.vip=(inv.items.vip||0)+1;});
 await updateInventory(userId,inv=>{inv.items.christmasCookie=(inv.items.christmasCookie||0)+1;});
-await logInventory(userId,getTradeItemName("vip"),1,"plus","Adventskalender 2026 - Türchen 24");
-await logInventory(userId,getTradeItemName("christmasCookie"),1,"plus","Adventskalender 2026 - Türchen 24");
 }
 data.claimed=data.claimed||{};
 data.claimed[today]=Date.now();
@@ -5529,7 +4699,7 @@ await dbSet("economy",key,data);
 await interaction.reply({content:`🎄 Du hast **Türchen ${today}** geöffnet und **${reward.text}** erhalten!${today===24?" Zusätzlich erhältst du 10.000 Kekse, 1x VIP-Rolle (7d) und 1x Weihnachts-Keks 2026.":""}`,flags:MessageFlags.Ephemeral});
 }catch(error){
 console.error("Adventskalender-Fehler:",error);
-if(!interaction.replied&&!interaction.deferred)await interaction.reply({content:"Beim Öffnen des Türchens ist ein Fehler aufgetreten.",flags:MessageFlags.Ephemeral}).catch(()=>{});
+if(!interaction.replied&&!interaction.deferred)await interaction.reply({content:"Beim Öffnen des Türchens ist ein Fehler aufgetreten.",flags:MessageFlags.Ephemeral}).catch(noop);
 }
 };
 client.on("messageCreate",messageHandler);
@@ -5571,7 +4741,7 @@ export function initAuditLogs(client) {
       .setFooter({ text: "Kekse Bot | Audit Log" })
       .setTimestamp();
     if (thumb) embed.setThumbnail(thumb);
-    await chan.send({ embeds: [embed] }).catch(() => {});
+    await chan.send({ embeds: [embed] }).catch(noop);
   };
   client.on(Events.MessageDelete, async (msg) => {
     if (
@@ -5746,7 +4916,7 @@ export function initAuditLogs(client) {
   });
   client.on(Events.GuildAuditLogEntryCreate, async (entry) => {
     const { action, executorId, targetId } = entry;
-    const executor = await client.users.fetch(executorId).catch(() => null);
+    const executor = await client.users.fetch(executorId).catch(returnNull);
     const auditText = AUDIT_CONSOLE_TEXT[action];
     if (auditText)
       console.log(
@@ -5861,16 +5031,18 @@ export function initAuditLogs(client) {
   });
 }
 export async function clear(client) {
-  const sendKekseLog = kekseLogFor("Moderation System");
+  function sendKekseLog(action, user, details) {
+    return sendActionLog(user, "Moderation System", action, details);
+  }
   client.on("messageCreate", async (message) => {
     if (!message.content.startsWith("!clear") || message.author.bot) return;
     if (!message.member.roles.cache.has(config.roles.team)) {
-      await message.delete().catch(() => {});
+      await message.delete().catch(noop);
       const warnMsg = await message.channel.send("Keine Berechtigung!");
-      return setTimeout(() => warnMsg.delete().catch(() => {}), 5000);
+      return setTimeout(() => warnMsg.delete().catch(noop), 5000);
     }
     const args = message.content.split(/\s+/).slice(1);
-    await message.delete().catch(() => {});
+    await message.delete().catch(noop);
     const startTime = Date.now();
     let targetChannel = message.channel;
     let userIds = [];
@@ -5904,7 +5076,7 @@ export async function clear(client) {
         for (const msg of fetched.values()) {
           if (userIds.length > 0 && !userIds.includes(msg.author.id)) continue;
           if (timeframe) {
-            const ms = parseTimeframe(timeframe);
+            const ms = parseDuration(timeframe);
             if (Date.now() - msg.createdTimestamp > ms) continue;
           }
           messagesToDelete.push(msg);
@@ -5918,7 +5090,7 @@ export async function clear(client) {
       if (messagesToDelete.length === 0) {
         return statusMsg
           .edit("Keine Nachrichten gefunden, die den Kriterien entsprechen.")
-          .then((m) => setTimeout(() => m.delete().catch(() => {}), 5000));
+          .then((m) => setTimeout(() => m.delete().catch(noop), 5000));
       }
       const fourteenDaysAgo = Date.now() - 14 * 24 * 60 * 60 * 1000;
       const youngMsgs = messagesToDelete.filter(
@@ -5938,14 +5110,14 @@ export async function clear(client) {
       }
       if (oldMsgs.length > 0) {
         for (let i = 0; i < oldMsgs.length; i++) {
-          await oldMsgs[i].delete().catch(() => {});
+          await oldMsgs[i].delete().catch(noop);
           deletedCount++;
           if (deletedCount % 5 === 0)
             await statusMsg
               .edit(
                 ` Lösche alte Nachrichten: **${deletedCount}/${messagesToDelete.length}**...`,
               )
-              .catch(() => {});
+              .catch(noop);
           await new Promise((r) => setTimeout(r, 1200));
         }
       }
@@ -5954,11 +5126,11 @@ export async function clear(client) {
       if (statusMsg)
         await statusMsg
           .edit("an error occurred while deleting messages")
-          .catch(() => {});
+          .catch(noop);
       return;
     }
     const duration = ((Date.now() - startTime) / 1000).toFixed(2);
-    await statusMsg.delete().catch(() => {});
+    await statusMsg.delete().catch(noop);
     const finishMsg = await message.channel.send(
       `**Abschlussbericht:**\n- Gelöscht: **${deletedCount}**\n- Dauer: **${duration}s**\n- Kanal: <#${targetChannel.id}>`,
     );
@@ -5978,7 +5150,7 @@ export async function clear(client) {
         `**Zeitrahmen:** ${timeframe || "Keiner"}\n` +
         `**Dauer:** ${duration}s`,
     );
-    setTimeout(() => finishMsg.delete().catch(() => {}), 15000);
+    setTimeout(() => finishMsg.delete().catch(noop), 15000);
   });
 }
 function denyReply(msg, text) {
@@ -5992,9 +5164,7 @@ async function canPunish(guild, actor, targetId) {
   if (targetId === actor.id) return false;
   if (targetId === guild.ownerId || targetId === client.user.id) return false;
   if (actor.id === guild.ownerId) return true;
-  const target = await guild.members.fetch(targetId).catch(function () {
-    return null;
-  });
+  const target = await guild.members.fetch(targetId).catch(returnNull);
   if (!target) return true;
   return actor.roles.highest.comparePositionTo(target.roles.highest) > 0;
 }
@@ -6010,19 +5180,30 @@ export function initModeration(client) {
       if (!input) return null;
       const id = input.replace(/[<@!>]/g, "");
       if (/^\d{17,20}$/.test(id))
-        return await client.users.fetch(id).catch(() => null);
+        return await client.users.fetch(id).catch(returnNull);
       return null;
     };
     const sendModLog = async (action, target, reason, extra = null) => {
+      const logChannel = await client.channels
+        .fetch(config.channels.logs)
+        .catch(returnNull);
+      if (!logChannel) return;
+      const kekseEmbed = new EmbedBuilder()
+        .setColor(EMBED_COLOR)
+        .setAuthor({
+          name: msg.author.username,
+          iconURL: msg.author.displayAvatarURL({ size: 512 }),
+        })
+        .setTitle(`Mod-Aktion: ${action}`)
+        .setDescription(
+          `**Target:** ${target.tag || target.id} (\`${target.id}\`)\n**Grund:** ${reason}${extra ? `\n**Info:** ${extra}` : ""}`,
+        )
+        .setFooter({ text: "Kekse Bot | Moderation System" })
+        .setTimestamp();
       console.log(
         `Aktion: ${action}, Von: <@${msg.author.id}>, User: <@${target.id}>, Grund: ${reason}${extra ? `Info: ${extra}` : ""}`,
       );
-      await kekseLog({
-        footer: "Moderation System",
-        user: msg.author,
-        title: `Mod-Aktion: ${action}`,
-        description: `**Target:** ${target.tag || target.id} (\`${target.id}\`)\n**Grund:** ${reason}${extra ? `\n**Info:** ${extra}` : ""}`,
-      });
+      await logChannel.send({ embeds: [kekseEmbed] }).catch(noop);
     };
     if (cmd === "timeout") {
       const user = await getUser(args[0]);
@@ -6032,7 +5213,7 @@ export function initModeration(client) {
         return denyReply(msg, "Syntax: `!timeout @user 10m Grund`.");
       const match = durationStr.match(/^(\d+)([smhd])$/);
       if (!match) return denyReply(msg, "Format: 10s, 5m, 2h, 1d");
-      const durationMs = parseTimeframe(durationStr);
+      const durationMs = parseDuration(durationStr);
       if (durationMs === 0) return denyReply(msg, "Ungültige Zeitangabe.");
       try {
         if (!(await canPunish(msg.guild, msg.member, user.id)))
@@ -6183,7 +5364,7 @@ export function initModeration(client) {
       if (userWarns.length === 0) return denyReply(msg, "Keine Warnungen.");
       const embed = new EmbedBuilder()
         .setTitle(`Warnungen: ${user.username}`)
-        .setColor("#ffffff")
+        .setColor(EMBED_COLOR)
         .setDescription(
           userWarns
             .map((w, i) => `**${i + 1}.** ${w.reason} (von <@${w.by}>)`)
@@ -6214,9 +5395,11 @@ export function initModeration(client) {
   });
 }
 export function initVerification(client) {
-  const sendKekseLog = kekseLogFor("Verification System");
+  function sendKekseLog(action, user, details) {
+    return sendActionLog(user, "Verification System", action, details);
+  }
   client.on("guildMemberAdd", async (member) => {
-    await member.roles.add(config.roles.unverified).catch(() => {});
+    await member.roles.add(config.roles.unverified).catch(noop);
   });
   client.on("interactionCreate", async (interaction) => {
     if (!interaction.isButton() || interaction.customId !== "verify_user")
@@ -6283,7 +5466,7 @@ export function initVerification(client) {
           msg.author,
           `Das Verifizierungs-Panel wurde in <#${config.channels.verify}> neu aufgesetzt.`,
         );
-        await msg.delete().catch(() => {});
+        await msg.delete().catch(noop);
       }
     }
   });
@@ -6305,28 +5488,28 @@ export function initRules(client) {
 async function postRules(channel) {
       const msg = { channel };
       const defaultRule = new EmbedBuilder()
-        .setColor("#ffffff")
+        .setColor(EMBED_COLOR)
         .setAuthor({ name: "Regelwerk" })
         .setDescription(
           `# Allgemeine Regeln\n## Respekt und Freundlichkeit\n\n- Sei respektvoll gegenüber anderen. Beleidigungen, Mobbing oder Drohungen werden nicht toleriert.\n\n- Diskutiere sachlich und vermeide provokative Streitigkeiten.\n\n## Keine unangemessene Inhalte\n\n- Sende keine anstößigen, pornografischen, rassistischen oder gewalttätigen Inhalte.\n\n- Verbreite keine illegale Inhalte oder diskutiere über illegale Aktivitäten.\n\n## Spam, Werbung und Links\n\n- Unterlasse Spam jeglicher Art.\n\n- Werbung darf nur in den dafür vorgesehenen Channels gesendet werden.\n\n## Serverlücken\n\n- Die Ausnutzung von Serverlücken ist strengstens untersagt\n\n- Gefundene Lücken müssen per Ticket an die Moderation gemeldet werden.\n\n## Regelverstöße\n\n- Regelverstöße müssen an das Server-Team gemeldet werden.`,
         );
       const privacyRule = new EmbedBuilder()
-        .setColor("#ffffff")
+        .setColor(EMBED_COLOR)
         .setDescription(
           `# Privatsphäre und Sicherheit\n## Datenschutz\n\n- Teile nicht deine persönlichen Daten oder die anderer.\n\n- Respektiere die Privatsphäre anderer Mitglieder.\n\n## Keine unerwünschte Kontaktaufnahme\n\n- Sende nicht unaufgefordert Freundschaftsanfragen oder Direktnachrichten an andere.\n\n- Wünsche nach Ruhe sind zu respektieren.`,
         );
       const useRule = new EmbedBuilder()
-        .setColor("#ffffff")
+        .setColor(EMBED_COLOR)
         .setDescription(
           `# Server Nutzung und Kommunikation\n## Richtige Kanäle\n\n- Poste wenn möglich in die dafür vorgesehenen Channels.\n\n- Bots dürfen nur in den dafür vorgesehenen Channels genutzt werden.\n\n## Sprache und Ausdruck\n\n- Kommuniziere freundlich, konstruktiv und versuche das Fluchen in Maßen zu halten.\n\n- Deutsch und Englisch sind die eizig erlaubten Sprachen auf diesem Server.\n\n## Verhalten in Voice Channels\n\n- Vermeide störgeräusche.\n\n- Das machen von Audio- und Videoaufnahmen von Voice-Chats ist nur mit der ausdrücklichen Erlaubnis aller Beteiligten erlaubt.\n\n## Rangsystem & XP\n\n- Es zählen nur echte Einladungen/Personen um XP zu erhalten. Das Einladen von 2. Accounts oder Fake Accounts wird anerkannt und ist verboten. Das manipulieren von Einladungen führt zu einen Ausschluss des Rangsystems\n\n- Spamming um schneller XP zu erlangen ist verboten.`,
         );
       const channelRule = new EmbedBuilder()
-        .setColor("#ffffff")
+        .setColor(EMBED_COLOR)
         .setDescription(
           `# Channelspezifische Regeln\n## Tickets\n\n- Der Missbrauch von Tickets, wie beispielsweise durch das öffnen ohne Grund ist nicht erlaubt.\n\n- Bot-Fehler sind per Ticket zu melden und nicht in öffentlichen Channels zu diskutieren.\n\n## Counting\n\n- Absichtliches Falschzählen (um andere zu provozieren) ist verboten.\n\n## Giveaways\n\n- Tickets für Giveaways müssen innerhalb von 2 Tagen nach Ende geöffnet werden.\n\n- Der Moderation ist jederzeit das Recht vorbehalten, einen Gewinn aufgrund mangelnder Angaben oder einem geöffneten Ticket in falscher Kategorie, zurückzuhalten oder zu verwähren.\n\n- Im Fall, dass der Nutzer auf einem Server gebannt ist, für den das Giveaway ist, darf am Giveaway nicht teilgenommen werden.\n\n- Mitglieder mit einer Konto-Sperre dürfen nicht an Giveaways teilnehmen, die ein aktives Konto voraussetzen.\n\n## Vorschläge\n\n- Verbesserungsvorschläge für Bot und Server sind im Vorschläge-Forum einzureichen.`,
         );
       const modRule = new EmbedBuilder()
-        .setColor("#ffffff")
+        .setColor(EMBED_COLOR)
         .setDescription(
           `# Moderation und Konsequenzen\n## Verhalten gegenüber Moderatoren\n\n- Entscheidungen der Moderation sind zu respektieren. Bei Problemen mit Entscheidungen ist ein Ticket zu erstellen.\n\n- Den Anweisungen der Moderation ist Folge zu leisten.\n\n- Ein Administrator zu pingen, ist nur in Sonderfällen erlaubt. Kleinere Anliegen gehen an die Moderation.\n\n## Discord Nutzerbedingungen\n\n- Die offiziellen Discord Richtlinien und Nutzerbedingungen müssen zu jeder Zeit eingehalten werden.\n\n- https://discord.com/terms\n\n## Konsequenzen bei Verstößen\n\n- Bei Verstößen können Verwarnungen, temporäre oder permanente Sperren verhangen werden.\n\n- Moderatoren dürfen jederzeit Inhalte entfernen, die gegen Regeln verstoßen.\n\n- Administratoren ist jederzeit das Recht vorbehalten, Nutzer auch ohne Angabe eines Grundes zu verwarnen, zu sperren oder anderweitig zu bestrafen.\n\n## Verarbeitung und Schutz von Daten\n\n- Bei der Nutzung unseres Discord-Servers und seiner Funktionen werden personenbezogene Daten verarbeitet und teilweise gespeichert. Dies ist für den Betrieb, die Verwaltung und die Sicherheit des Servers erforderlich. Weitere Informationen zu den verarbeiteten Daten, deren Speicherdauer und den Betroffenenrechten findest du in unserer [Datenschutzerklärung](https://kekse-bot.de/datenschutz).`,
         );
@@ -6335,7 +5518,7 @@ async function postRules(channel) {
         .send({
           embeds: [defaultRule, privacyRule, useRule, channelRule, modRule],
         })
-        .catch(() => {});
+        .catch(noop);
 }
 function initReminder(client) {
   async function checkReminders() {
@@ -6350,7 +5533,7 @@ function initReminder(client) {
       try {
         const channel = await client.channels
           .fetch(r.channelId)
-          .catch(() => null);
+          .catch(returnNull);
         if (channel && channel.isTextBased()) {
           console.log(`Send: [remind]`);
           await channel.send({
@@ -6359,11 +5542,11 @@ function initReminder(client) {
           });
           continue;
         }
-        const user = await client.users.fetch(r.userId).catch(() => null);
+        const user = await client.users.fetch(r.userId).catch(returnNull);
         if (user) {
           await user
             .send(`Erinnerung aus einem gelöschten Kanal: ${r.reason}`)
-            .catch(() => {});
+            .catch(noop);
         }
       } catch (err) {
         console.log(`Fehler beim Senden einer Erinnerung: ${err.message}`);
@@ -6382,9 +5565,9 @@ function initReminder(client) {
       );
       return message
         .reply("Nutzung: `!remind <Zeit(m/h/d)> <Grund>`")
-        .catch(() => {});
+        .catch(noop);
     }
-    const ms = parseTimeframe(timeStr);
+    const ms = parseDuration(timeStr);
     if (!ms || ms < 10000) {
       console.log(
         `Reply ${message.author.username}: Ungültige Zeitangabe. Mindestens 10 Sekunden (z.B. 10s, 5m, 1h, 2d).`,
@@ -6393,7 +5576,7 @@ function initReminder(client) {
         .reply(
           "Ungültige Zeitangabe. Mindestens 10 Sekunden (z.B. 10s, 5m, 1h, 2d).",
         )
-        .catch(() => {});
+        .catch(noop);
     }
     const reminderData = (await getRData("reminders")) || { reminders: [] };
     const newReminder = {
@@ -6407,7 +5590,7 @@ function initReminder(client) {
     console.log(
       `Reply ${message.author.username}: Ich werde dich in ${timeStr} erinnern.`,
     );
-    message.reply(`Ich werde dich in **${timeStr}** erinnern.`).catch(() => {});
+    message.reply(`Ich werde dich in **${timeStr}** erinnern.`).catch(noop);
   });
 }
 let countingData = {
@@ -6443,7 +5626,7 @@ let liveListenerRegistered = false;
 const processedMessageIds = new Set();
 function withCountingLock(fn) {
   const run = countingLock.then(() => fn());
-  countingLock = run.catch(() => {});
+  countingLock = run.catch(noop);
   return run;
 }
 async function loadCounting() {
@@ -6483,7 +5666,9 @@ function getMilestoneReward(score) {
   return null;
 }
 export async function initCounting(client) {
-  const sendKekseLog = kekseLogFor("Counting System");
+  function sendKekseLog(action, user, details) {
+    return sendActionLog(user, "Counting System", action, details);
+  }
   async function checkMilestone(userId, channel, previousScore) {
     const score = countingData.scoreboard[userId];
     countingData.milestonesClaimed = countingData.milestonesClaimed || {};
@@ -6504,7 +5689,7 @@ export async function initCounting(client) {
         .send(
           `:tada: <@${userId}> hat **${milestone.score} Zählungen** erreicht und erhält **${milestone.reward} Kekse** als Belohnung!`,
         )
-        .catch(function () {});
+        .catch(noop);
     }
   }
   const handleCountingInner = async (msg, syncMode = false) => {
@@ -6520,10 +5705,10 @@ export async function initCounting(client) {
           sorted.map(([id, s], i) => `${i + 1}. <@${id}> • ${s}`).join("\n") ||
             "Keine Daten",
         )
-        .setColor("#ffffff")
+        .setColor(EMBED_COLOR)
         .setFooter({ text: "Kekse Clan" });
       console.log(`Reply ${msg.author.username}: [top]`);
-      await msg.reply({ embeds: [embed] }).catch(() => {});
+      await msg.reply({ embeds: [embed] }).catch(noop);
       return;
     }
     if (!syncMode && msg.content === "!highscore") {
@@ -6538,10 +5723,10 @@ export async function initCounting(client) {
         .setDescription(
           `Der Highscore liegt bei **${record}**.${holder}\n\nAktueller Stand: **${current}**`,
         )
-        .setColor("#ffffff")
+        .setColor(EMBED_COLOR)
         .setFooter({ text: "Kekse Clan" });
       console.log(`Reply ${msg.author.username}: [highscore]`);
-      await msg.reply({ embeds: [embed] }).catch(function () {});
+      await msg.reply({ embeds: [embed] }).catch(noop);
       return;
     }
     const match = msg.content.trim().match(/^-?\d+/);
@@ -6563,7 +5748,7 @@ export async function initCounting(client) {
       );
       await msg
         .reply(`Die nächste Zahl wurde auf **${newNum}** gesetzt.`)
-        .catch(() => {});
+        .catch(noop);
       return;
     }
     if (!match) return;
@@ -6579,13 +5764,13 @@ export async function initCounting(client) {
     const num = parseInt(match[0]);
     if (num > Number.MAX_SAFE_INTEGER || num < -Number.MAX_SAFE_INTEGER) {
       if (!syncMode) {
-        await msg.react("❌").catch(() => {});
+        await msg.react("❌").catch(noop);
         console.log(
           `Reply ${msg.author.username}: Diese zahl ist viel zu groß für das System.`,
         );
         await msg
           .reply("Diese Zahl ist viel zu groß für das System!")
-          .catch(() => {});
+          .catch(noop);
       }
       return;
     }
@@ -6606,7 +5791,7 @@ export async function initCounting(client) {
               .send(
                 `:shield: Puffer aufgeladen! Der nächste Fehler wird abgefangen.`,
               )
-              .catch(() => {});
+              .catch(noop);
           }
         }
         countingData.lastUserId = msg.author.id;
@@ -6614,7 +5799,7 @@ export async function initCounting(client) {
         countingData.lastMessageId = msg.id;
         recordHighscore(num, msg);
         await saveCounting();
-        if (!syncMode) await msg.react("✅").catch(() => {});
+        if (!syncMode) await msg.react("✅").catch(noop);
         return;
       }
     }
@@ -6635,13 +5820,13 @@ export async function initCounting(client) {
         countingData.lastMessageId = msg.id;
         await saveCounting();
         if (!syncMode) {
-          await msg.react("🛡️").catch(() => {});
+          await msg.react("🛡️").catch(noop);
           console.log(` Server-Counting-Puffer verbraucht.`);
           await msg.channel
             .send(
               `:shield: Server-Puffer verbraucht! Weiter zählen ab **${countingData.currentNumber}**.`,
             )
-            .catch(() => {});
+            .catch(noop);
         }
         return;
       }
@@ -6654,12 +5839,12 @@ export async function initCounting(client) {
         countingData.lastMessageId = msg.id;
         await saveCounting();
         if (!syncMode) {
-          await msg.react("🟨").catch(() => {});
+          await msg.react("🟨").catch(noop);
           await msg.channel
             .send(
               `:shield: Dein Puffer wurde verbraucht! Weiter zählen ab **${countingData.currentNumber}**.`,
             )
-            .catch(() => {});
+            .catch(noop);
         }
         return;
       }
@@ -6682,12 +5867,12 @@ export async function initCounting(client) {
       countingData.lastMessageId = msg.id;
       await saveCounting();
       if (!syncMode) {
-        await msg.react("❌").catch(() => {});
+        await msg.react("❌").catch(noop);
         const replyContent =
           reason === "Doppel-Post"
             ? `<@${msg.author.id}> nicht zwei mal nacheinander! Zurück auf den Start (1 oder -1).`
             : `<@${msg.author.id}> hat falsch gezählt! Zurück auf den Start (1 oder -1).`;
-        await msg.reply(replyContent).catch(() => {});
+        await msg.reply(replyContent).catch(noop);
       }
       return;
     }
@@ -6705,7 +5890,7 @@ export async function initCounting(client) {
           .send(
             `:shield: Puffer aufgeladen! Der nächste Fehler wird abgefangen.`,
           )
-          .catch(() => {});
+          .catch(noop);
       }
     }
     countingData.lastUserId = msg.author.id;
@@ -6724,12 +5909,12 @@ export async function initCounting(client) {
       await checkMilestone(msg.author.id, msg.channel, previousScore);
     }
     countingData.lastMessageId = msg.id;
-    if (!syncMode) msg.react("✅").catch(() => {});
+    if (!syncMode) msg.react("✅").catch(noop);
     await saveCounting();
     const userData = (await getEcoData(msg.author.id)) || {};
     userData.balance = (userData.balance || 0) + 1;
     handleMessageXP(msg);
-    logTransaction(msg.author.id, 1, "plus", "Counting").catch(() => {});
+    logTransaction(msg.author.id, 1, "plus", "Counting").catch(noop);
     await setEcoData(msg.author.id, userData);
     const myScore = countingData.scoreboard[msg.author.id] ?? 0;
     if (myScore > topScore) {
@@ -6738,22 +5923,22 @@ export async function initCounting(client) {
         const oldKing = kingId;
         kingId = msg.author.id;
         const oldMember = oldKing
-          ? await msg.guild.members.fetch(oldKing).catch(() => null)
+          ? await msg.guild.members.fetch(oldKing).catch(returnNull)
           : null;
         const newMember = await msg.guild.members
           .fetch(kingId)
-          .catch(() => null);
+          .catch(returnNull);
         if (oldMember)
           await oldMember.roles
             .remove(config.roles.countingKing)
-            .catch(() => {});
+            .catch(noop);
         if (newMember)
-          await newMember.roles.add(config.roles.countingKing).catch(() => {});
+          await newMember.roles.add(config.roles.countingKing).catch(noop);
         console.log(`<@${kingId}> ist der neue King of Counting.`);
         if (!syncMode)
           await msg.channel
             .send(`<@${kingId}> ist der neue **King of Counting**!`)
-            .catch(() => {});
+            .catch(noop);
       }
     }
   };
@@ -6845,7 +6030,6 @@ export async function initCounting(client) {
   await loadCounting();
 }
 const GIVEAWAY_EMOJI = "🎉";
-const EMBED_COLOR = 0xffffff;
 function countUnique(participants) {
   return new Set(participants || []).size;
 }
@@ -6913,11 +6097,13 @@ function updateActiveGiveaways(mutator) {
     await setGivData("activeGiveaways", data);
     return result;
   });
-  giveawayQueue = run.catch(function () {});
+  giveawayQueue = run.catch(noop);
   return run;
 }
 export async function initGiveaway(client) {
-  const sendKekseLog = kekseLogFor("Giveaway System");
+  function sendKekseLog(action, user, details) {
+    return sendActionLog(user, "Giveaway System", action, details);
+  }
   async function checkGiveaways() {
     const peek = (await getGivData("activeGiveaways")) || {};
     const now = Date.now();
@@ -6938,9 +6124,9 @@ export async function initGiveaway(client) {
       try {
         const channel = await client.channels
           .fetch(data.channelId)
-          .catch(() => null);
+          .catch(returnNull);
         const msg = channel
-          ? await channel.messages.fetch(msgId).catch(() => null)
+          ? await channel.messages.fetch(msgId).catch(returnNull)
           : null;
         if (msg) await endGiveaway(client, msg, data, sendKekseLog);
       } catch (error) {
@@ -6983,7 +6169,7 @@ export async function initGiveaway(client) {
         sendKekseLog,
       );
       if (error) return msg.reply(error);
-      return msg.delete().catch(function () {});
+      return msg.delete().catch(noop);
     }
     let winnerCount = 1;
     let requiredRoles = [];
@@ -7059,7 +6245,7 @@ export async function initGiveaway(client) {
     if (requiredRoles.length > 0)
       logDetails += `\n**Benötigte Rolle:** ${formatRoles(requiredRoles)}`;
     await sendKekseLog("Giveaway gestartet", msg.author, logDetails);
-    await msg.delete().catch(function () {});
+    await msg.delete().catch(noop);
   });
   client.on("interactionCreate", async function (interaction) {
     if (!interaction.isButton() || interaction.customId !== "join_giveaway")
@@ -7145,7 +6331,7 @@ export async function initGiveaway(client) {
       }
       return interaction
         .reply({ content: replyText, flags: [MessageFlags.Ephemeral] })
-        .catch(function () {});
+        .catch(noop);
     }
     const joined = await updateActiveGiveaways(function (all) {
       const current = all[interaction.message.id];
@@ -7173,7 +6359,7 @@ export async function initGiveaway(client) {
           ),
         ],
       })
-      .catch(() => {});
+      .catch(noop);
     addXP(interaction.user.id, 10, client);
     let replyText = "Du hast das Giveaway erfolgreich betreten!";
     if (totalTickets === 2) {
@@ -7190,7 +6376,7 @@ export async function initGiveaway(client) {
     console.log(`<@${interaction.user.id}> hat das Giveaway betreten.`);
     return interaction
       .reply({ content: replyText, flags: [MessageFlags.Ephemeral] })
-      .catch(function () {});
+      .catch(noop);
   });
 }
 async function endGiveaway(client, msg, data, logFunc) {
@@ -7211,7 +6397,7 @@ async function endGiveaway(client, msg, data, logFunc) {
       `${data.messageText}\n\nBeendet am: <t:${Math.floor(data.endTime / 1000)}:f>\nTeilnehmer: **${countUnique(participants)}**\nGewinner: ${winnerMentions}`,
     )
     .setColor(0x2f3136);
-  await msg.edit({ embeds: [endEmbed], components: [] }).catch(function () {});
+  await msg.edit({ embeds: [endEmbed], components: [] }).catch(noop);
   if (winners.length > 0) {
     await msg.channel.send(
       `:tada: Glückwunsch ${winnerMentions}! Du hast **${data.price}** gewonnen!\nMelde dich bitte zeitnah im Support.`,
@@ -7230,13 +6416,11 @@ async function endGiveaway(client, msg, data, logFunc) {
   await setGivData("endedGiveaways", ended);
   const uniqueParticipants = [...new Set(participants)];
   for (const userId of uniqueParticipants) {
-    const member = await guild.members.fetch(userId).catch(function () {
-      return null;
-    });
+    const member = await guild.members.fetch(userId).catch(returnNull);
     if (member && member.roles.cache.has(config.roles.giveawayDouble)) {
       await member.roles
         .remove(config.roles.giveawayDouble)
-        .catch(function () {});
+        .catch(noop);
     }
   }
   const host = await client.users.fetch(data.hostId).catch(function () {
@@ -7249,9 +6433,7 @@ async function endGiveaway(client, msg, data, logFunc) {
   );
   const reportChannel = await client.channels
     .fetch(config.channels.logs)
-    .catch(function () {
-      return null;
-    });
+    .catch(returnNull);
   if (reportChannel) {
     const report = {
       giveaway_id: msg.id,
@@ -7314,9 +6496,7 @@ export async function rerollGiveaway(
   }
   const channel = await client.channels
     .fetch(data.channelId)
-    .catch(function () {
-      return null;
-    });
+    .catch(returnNull);
   if (!channel) return "Der Kanal des Giveaways existiert nicht mehr.";
   const pool = await buildPool(guild, data.participants);
   const previousWinners = data.winners || [];
@@ -7347,7 +6527,7 @@ export function registerMessageCommands(client) {
       if (msg.author.id !== config.users.sysadmin)
         return msg.reply("Du bist nicht berechtigt System Befehle zu nutzen.");
       const infoEmbed = new EmbedBuilder()
-        .setColor("#ffffff")
+        .setColor(EMBED_COLOR)
         .setTitle(`Dashboard Login`)
         .setDescription(`So meldest du dich im Dashboard an:`)
         .addFields(
@@ -7387,14 +6567,24 @@ export function registerMessageCommands(client) {
         .match(/(?:[^\s"]+|"[^"]*")+/g)
         ?.map((a) => a.replace(/"/g, "")) || [];
     const cmd = args.shift().toLowerCase();
-    const deleteCmd = () => msg.delete().catch(() => {});
-    const sendKekseLog = (commandName, target, content) =>
-      kekseLog({
-        footer: "Message System",
-        action: `!${commandName}`,
-        user: msg.author,
-        details: `**Ziel:** ${target}\n**Inhalt:**\n\`\`\`${content || "Kein Inhalt"}\`\`\``,
-      });
+    const deleteCmd = () => msg.delete().catch(noop);
+    const sendKekseLog = async (commandName, target, content) => {
+      const logChannel = client.channels.cache.get(config.channels.logs);
+      if (logChannel) {
+        const kekseEmbed = new EmbedBuilder()
+          .setColor(EMBED_COLOR)
+          .setAuthor({
+            name: msg.author.username,
+            iconURL: msg.author.displayAvatarURL({ size: 512 }),
+          })
+          .setDescription(
+            `**Aktion:** \`!${commandName}\`\n**Ziel:** ${target}\n**Inhalt:**\n\`\`\`${content || "Kein Inhalt"}\`\`\``,
+          )
+          .setFooter({ text: "Kekse Bot | Message System" })
+          .setTimestamp();
+        await logChannel.send({ embeds: [kekseEmbed] });
+      }
+    };
     if (cmd === "send") {
       await deleteCmd();
       const channel = msg.mentions.channels.first();
@@ -7446,9 +6636,9 @@ export function registerMessageCommands(client) {
       await deleteCmd();
       const userId = args[0];
       const text = args.slice(1).join(" ");
-      const user = await client.users.fetch(userId).catch(() => null);
+      const user = await client.users.fetch(userId).catch(returnNull);
       if (user && text) {
-        await user.send(text).catch(() => {});
+        await user.send(text).catch(noop);
         await sendKekseLog("dm", `${user.tag} (${userId})`, text);
         console.log(`<@${msg.author.id}> hat die "dm"-Funktion genutzt`);
       }
@@ -7500,7 +6690,7 @@ function fitLines(lines, max) {
 }
 function timeLabel(timestamp, withSeconds) {
   const options = {
-    timeZone: "Europe/Berlin",
+    timeZone: TIMEZONE,
     hour: "2-digit",
     minute: "2-digit",
   };
@@ -7629,7 +6819,7 @@ export function initBackups(client) {
       console.log(`Reply ${msg.author.username}: [backups]`);
       if (!backups.length) return msg.reply("Es sind keine Backups vorhanden.");
       const embed = new EmbedBuilder()
-        .setColor("#ffffff")
+        .setColor(EMBED_COLOR)
         .setTitle("Backups")
         .setDescription(
           backups
@@ -7665,7 +6855,7 @@ export function initBackups(client) {
       expiresAt: Date.now() + RESTORE_CONFIRM_MS,
     });
     const embed = new EmbedBuilder()
-      .setColor("#ffffff")
+      .setColor(EMBED_COLOR)
       .setTitle("Backup laden")
       .setDescription(
         `Datei: \`${backup.file}\`\nErstellt: <t:${Math.floor(backup.mtime / 1000)}:f>\n\nDer aktuelle Datenbankstand wird durch dieses Backup ersetzt. Der Bot wird dafür kurz gestoppt und startet danach neu. Der aktuelle Stand wird vorher automatisch gesichert.\n\n**Bist du sicher?**`,
@@ -7697,7 +6887,7 @@ export function initBackups(client) {
           embeds: [],
           components: [],
         })
-        .catch(() => {});
+        .catch(noop);
     }, RESTORE_CONFIRM_MS);
   });
   client.on("interactionCreate", async (interaction) => {
@@ -7837,18 +7027,11 @@ export function initBugReport(client) {
       .setTimestamp();
     const admin = await client.users
       .fetch(config.users.sysadmin)
-      .catch(function () {
-        return null;
-      });
+      .catch(returnNull);
     const sent = admin
       ? await admin
           .send({ embeds: [embed] })
-          .then(function () {
-            return true;
-          })
-          .catch(function () {
-            return false;
-          })
+          .then(returnTrue, returnFalse)
       : false;
     if (!sent) {
       bugReportCooldown.delete(msg.author.id);
@@ -7874,7 +7057,7 @@ function updateRefunds(mutator) {
     await dbSet("refunds", "requests", data);
     return result;
   });
-  refundQueue = run.catch(function () {});
+  refundQueue = run.catch(noop);
   return run;
 }
 async function readRefunds() {
@@ -7883,7 +7066,7 @@ async function readRefunds() {
 }
 function formatRefundTime(timestamp) {
   return new Date(timestamp).toLocaleString("de-DE", {
-    timeZone: "Europe/Berlin",
+    timeZone: TIMEZONE,
   });
 }
 function bankLine(entry) {
@@ -7944,9 +7127,7 @@ async function collectUserMessages(guild, userId, count) {
           .then(function (batch) {
             return { channel: c.name, batch };
           })
-          .catch(function () {
-            return null;
-          });
+          .catch(returnNull);
       }),
     );
     for (const entry of batches) {
@@ -7976,7 +7157,7 @@ async function sendRefundDm(user, request) {
     return `[${formatRefundTime(m.t)}] #${m.channel}: ${m.text}`;
   });
   const embed = new EmbedBuilder()
-    .setColor("#ffffff")
+    .setColor(EMBED_COLOR)
     .setTitle(`Refund-Request #${request.id}`)
     .setDescription(
       `**Moderator:** <@${request.modId}> (${request.modName})\n**User:** <@${request.userId}> (${request.userName})\n**Betrag:** ${formatNumber(request.amount)} Kekse\n**Beschreibung:** ${request.description || "Keine"}\n**Erstellt:** <t:${Math.floor(request.createdAt / 1000)}:F>\n**Fehler im Log:** ${request.errors.length ? "Ja (Anhang)" : "Nein"}`,
@@ -8026,23 +7207,26 @@ async function sendRefundDm(user, request) {
   }
   return user
     .send(payload)
-    .then(function () {
-      return true;
-    })
-    .catch(function () {
-      return false;
-    });
+    .then(returnTrue, returnFalse);
 }
 async function sendRefundLog(state, request, admin) {
   console.log(
     `Refund #${request.id} (Moderator: ${request.modName}, User: ${request.userName}, Betrag: ${request.amount} Kekse) wurde von ${admin.username} ${state}.`,
   );
-  await kekseLog({
-    footer: "Refund System",
-    action: `Refund ${state}`,
-    user: admin,
-    details: `**Moderator:** ${request.modName}\n**User:** ${request.userName}\n**Betrag:** ${formatNumber(request.amount)} Kekse\n**Beschreibung:** ${request.description || "Keine"}\n**Administrator:** ${admin.username}`,
-  });
+  const logChannel = client.channels.cache.get(config.channels.logs);
+  if (!logChannel) return;
+  const logEmbed = new EmbedBuilder()
+    .setColor(EMBED_COLOR)
+    .setAuthor({
+      name: admin.username,
+      iconURL: admin.displayAvatarURL({ size: 512 }),
+    })
+    .setDescription(
+      `**Aktion:** \`Refund ${state}\`\n**Moderator:** ${request.modName}\n**User:** ${request.userName}\n**Betrag:** ${formatNumber(request.amount)} Kekse\n**Beschreibung:** ${request.description || "Keine"}\n**Administrator:** ${admin.username}`,
+    )
+    .setFooter({ text: "Kekse Bot | Refund System" })
+    .setTimestamp();
+  await logChannel.send({ embeds: [logEmbed] }).catch(noop);
 }
 export function initRefunds(client) {
   client.on("messageCreate", async (msg) => {
@@ -8066,9 +7250,9 @@ export function initRefunds(client) {
     if (!msg.member.roles.cache.has(config.roles.economy))
       return denyReply(
         msg,
-        "Du benötigst ein registriertes Bankkonto um diese Funktion nutzen zu können. (`!bank create`)",
+        ACCOUNT_REQUIRED_TEXT,
       );
-    const target = await client.users.fetch(userId).catch(() => null);
+    const target = await client.users.fetch(userId).catch(returnNull);
     if (!target) return denyReply(msg, "User nicht gefunden.");
     const [logs, messages, bank] = await Promise.all([
       collectRefundLogs(userId, target.username),
@@ -8127,12 +7311,12 @@ export function initRefunds(client) {
     if (!items.length) {
       const empty = await msg.reply("Es gibt keine offenen Refund-Requests.");
       return setTimeout(() => {
-        empty.delete().catch(() => {});
-        msg.delete().catch(() => {});
+        empty.delete().catch(noop);
+        msg.delete().catch(noop);
       }, 10000);
     }
     const embed = new EmbedBuilder()
-      .setColor("#ffffff")
+      .setColor(EMBED_COLOR)
       .setTitle("Offene Refund-Requests")
       .setDescription(
         clipText(
@@ -8182,7 +7366,7 @@ export function initRefunds(client) {
     });
     collector.on("collect", async (interaction) => {
       if (interaction.customId === "refunds_cancel") {
-        await interaction.deferUpdate().catch(() => {});
+        await interaction.deferUpdate().catch(noop);
         return collector.stop("cancel");
       }
       const id = interaction.values[0];
@@ -8201,15 +7385,15 @@ export function initRefunds(client) {
           flags: [MessageFlags.Ephemeral],
         });
       }
-      await interaction.deferUpdate().catch(() => {});
+      await interaction.deferUpdate().catch(noop);
       console.log(
         `<@${interaction.user.id}> hat Refund-Request #${id} angefordert.`,
       );
       collector.stop("selected");
     });
     collector.on("end", () => {
-      listMsg.delete().catch(() => {});
-      msg.delete().catch(() => {});
+      listMsg.delete().catch(noop);
+      msg.delete().catch(noop);
     });
   });
   client.on("interactionCreate", async (interaction) => {
@@ -8220,9 +7404,9 @@ export function initRefunds(client) {
     if (!match) return;
     const action = match[1];
     const id = match[2];
-    const guild = await client.guilds.fetch(GUILD_ID).catch(() => null);
+    const guild = await client.guilds.fetch(GUILD_ID).catch(returnNull);
     const adminMember = guild
-      ? await guild.members.fetch(interaction.user.id).catch(() => null)
+      ? await guild.members.fetch(interaction.user.id).catch(returnNull)
       : null;
     if (!adminMember || !adminMember.roles.cache.has(config.roles.admin)) {
       return interaction.reply({
@@ -8230,9 +7414,9 @@ export function initRefunds(client) {
         flags: [MessageFlags.Ephemeral],
       });
     }
-    await interaction.deferUpdate().catch(() => {});
+    await interaction.deferUpdate().catch(noop);
     if (action === "stop") {
-      return interaction.message.delete().catch(() => {});
+      return interaction.message.delete().catch(noop);
     }
     const request = await updateRefunds((data) => {
       const item = data.items[id];
@@ -8242,7 +7426,7 @@ export function initRefunds(client) {
     const finish = (content) =>
       interaction
         .editReply({ content, embeds: [], components: [], attachments: [] })
-        .catch(() => {});
+        .catch(noop);
     if (!request) return finish("Diese Request existiert nicht mehr.");
     if (action === "accept") {
       await sendRefundLog("genehmigt", request, interaction.user);
@@ -8288,7 +7472,7 @@ export function initRefunds(client) {
         content: `**Refund #${request.id} abgelehnt.**\nBank-Logs von Moderator ${request.modName} (${request.modId}) und User ${request.userName} (${request.userId}):`,
         files,
       })
-      .catch(() => {});
+      .catch(noop);
   });
 }
 export function initPing(client) {
@@ -8299,14 +7483,14 @@ export function initPing(client) {
         "Du hast keine Berechtigung diese Funktion zu nutzen.",
       );
       return setTimeout(() => {
-        warn.delete().catch(() => {});
-        msg.delete().catch(() => {});
+        warn.delete().catch(noop);
+        msg.delete().catch(noop);
       }, 5000);
     }
     const start = Date.now();
     const sentMsg = await msg.channel
       .send(":ping_pong: Pinging...")
-      .catch(() => null);
+      .catch(returnNull);
     if (!sentMsg) return;
     const end = Date.now();
     const roundtrip = end - start;
@@ -8315,17 +7499,26 @@ export function initPing(client) {
       .edit({
         content: `:ping_pong: **Pong!**\n- API-Latenz: \`${roundtrip}ms\`\n- WebSocket: \`${wsPing}ms\``,
       })
-      .catch(() => {});
-    await kekseLog({
-      footer: "System Check",
-      action: "!ping",
-      user: msg.author,
-      details: `**Ergebnis:** RT: \`${roundtrip}ms\` | WS: \`${wsPing}ms\``,
-    });
-    console.log(`<@${msg.author.id}> hat die "ping"-Funktion genutzt`);
+      .catch(noop);
+    const logChannel = client.channels.cache.get(config.channels.logs);
+    if (logChannel) {
+      const kekseLog = new EmbedBuilder()
+        .setColor(EMBED_COLOR)
+        .setAuthor({
+          name: msg.author.username,
+          iconURL: msg.author.displayAvatarURL({ size: 512 }),
+        })
+        .setDescription(
+          `**Aktion:** \`!ping\`\n**Ergebnis:** RT: \`${roundtrip}ms\` | WS: \`${wsPing}ms\``,
+        )
+        .setFooter({ text: "Kekse Bot | System Check" })
+        .setTimestamp();
+      await logChannel.send({ embeds: [kekseLog] });
+      console.log(`<@${msg.author.id}> hat die "ping"-Funktion genutzt`);
+    }
     setTimeout(() => {
-      sentMsg.delete().catch(() => {});
-      msg.delete().catch(() => {});
+      sentMsg.delete().catch(noop);
+      msg.delete().catch(noop);
     }, 10000);
   });
 }
@@ -8342,11 +7535,11 @@ export async function clanChange(client, member, action) {
   const id = member.id;
   const memberCh = await client.channels
     .fetch(config.channels.memberchat)
-    .catch(() => null);
+    .catch(returnNull);
   const teamCh = await client.channels
     .fetch(config.channels.modchat)
-    .catch(() => null);
-  const say = (ch, text) => ch?.send(text).catch(() => {});
+    .catch(returnNull);
+  const say = (ch, text) => ch?.send(text).catch(noop);
   if (cur === 4) throw new Error("Admins können hier nicht verändert werden.");
   if (action === "promote") {
     if (cur === 0) {
@@ -8410,12 +7603,12 @@ export function initMembers(client) {
     if (!/^\d{17,20}$/.test(targetId || "")) {
       return msg
         .reply("Nutzung: `!member <add|promote|demote|remove|kick> @User`")
-        .catch(() => {});
+        .catch(noop);
     }
     try {
-      const target = await msg.guild.members.fetch(targetId).catch(() => null);
+      const target = await msg.guild.members.fetch(targetId).catch(returnNull);
       if (!target)
-        return msg.reply("User nicht auf dem Server.").catch(() => {});
+        return msg.reply("User nicht auf dem Server.").catch(noop);
       const action =
         sub === "add" || sub === "promote"
           ? "promote"
@@ -8423,14 +7616,14 @@ export function initMembers(client) {
             ? "kick"
             : "demote";
       if (sub === "add" && clanRankOf(target) !== 0)
-        return msg.reply("User ist bereits im Clan.").catch(() => {});
+        return msg.reply("User ist bereits im Clan.").catch(noop);
       const result = await clanChange(client, target, action);
       console.log(
         `<@${msg.author.id}> hat "!member ${sub}" für <@${target.id}> genutzt (${result})`,
       );
-      await msg.react("✅").catch(() => {});
+      await msg.react("✅").catch(noop);
     } catch (error) {
-      await msg.reply(`:x: ${error.message}`).catch(() => {});
+      await msg.reply(`:x: ${error.message}`).catch(noop);
     }
   });
 }
@@ -8513,7 +7706,7 @@ export function initTicketCategory(client) {
     if (msg.author.bot || !msg.guild) return;
     if (msg.content.startsWith("!moveadmin")) {
       if (!msg.member.roles.cache.has(config.roles.team)) return;
-      await msg.delete().catch(() => {});
+      await msg.delete().catch(noop);
       return moveChannelToAdmin(msg.channel, true);
     }
     const channel = msg.channel;
@@ -8569,13 +7762,13 @@ export function initTicketCategory(client) {
             : "Support will handle it.",
           components: [],
         });
-        setTimeout(() => questionMsg.delete().catch(() => {}), 5000);
+        setTimeout(() => questionMsg.delete().catch(noop), 5000);
       }
       collector.stop();
     });
     collector.on("end", (collected, reason) => {
       askedUsers.delete(msg.author.id);
-      if (reason === "time") questionMsg.delete().catch(() => {});
+      if (reason === "time") questionMsg.delete().catch(noop);
     });
   });
 }
@@ -8744,7 +7937,7 @@ function buildTicketInfoEmbeds({
   embeds.push(
     new EmbedBuilder()
       .setTitle(" Ticket-Informationen")
-      .setColor(0xffffff)
+      .setColor(EMBED_COLOR)
       .setDescription(
         [
           `> **ID:** \`${idString}\``,
@@ -8757,7 +7950,7 @@ function buildTicketInfoEmbeds({
   embeds.push(
     new EmbedBuilder()
       .setTitle(" Nutzer-Informationen")
-      .setColor(0xffffff)
+      .setColor(EMBED_COLOR)
       .setDescription(
         [
           `> **Anzeigename:** **${user.displayName || user.username}**`,
@@ -8774,7 +7967,7 @@ function buildTicketInfoEmbeds({
     embeds.push(
       new EmbedBuilder()
         .setTitle(" Weiteres")
-        .setColor(0xffffff)
+        .setColor(EMBED_COLOR)
         .setDescription(anliegenLines.join("\n")),
     );
   }
@@ -8790,10 +7983,12 @@ export async function initTickets(client) {
       await setTickData("tickets", stored);
       return result;
     });
-    ticketQueue = run.catch(function () {});
+    ticketQueue = run.catch(noop);
     return run;
   }
-  const sendKekseLog = kekseLogFor("Ticket System");
+  function sendKekseLog(action, user, details) {
+    return sendActionLog(user, "Ticket System", action, details);
+  }
   function hasEconomyAccount(target) {
     if (!target) return false;
     const member = target.member || target;
@@ -8815,7 +8010,7 @@ export async function initTickets(client) {
         console.log("Gesuchte Channel-ID:", channel.id);
         return channel.send(" Kein aktives Ticket in der Datenbank gefunden.");
       }
-      await channel.permissionOverwrites.delete(ticket.userId).catch(() => {});
+      await channel.permissionOverwrites.delete(ticket.userId).catch(noop);
       await channel.send({
         content: ` **Ticket wird archiviert...**\nErstellt von: ${ticket.username}\nID: ${ticket.idString}`,
       });
@@ -9024,7 +8219,7 @@ export async function initTickets(client) {
         .setDescription(
           `Wähle eins der Themen um ein Ticket zu erstellen. Ein Team-Mitglied wird sich schnellstmöglich um dein Anliegen kümmern.\n\n⚙️ **Support** → Allgemeine Support-Anliegen\n🎉 **Abholung** → Abholung von Giveaways und Events\n✉️ **Bewerbung** → Clan-Bewerbungen`,
         )
-        .setColor("#ffffff");
+        .setColor(EMBED_COLOR);
       const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId("t_Support")
@@ -9040,7 +8235,7 @@ export async function initTickets(client) {
           .setStyle(ButtonStyle.Secondary),
       );
       await msg.channel.send({ embeds: [embed], components: [row] });
-      await msg.delete().catch(() => {});
+      await msg.delete().catch(noop);
     }
     if (cmd === "close") {
       const currentChannel = msg.channel;
@@ -9060,7 +8255,7 @@ export async function initTickets(client) {
     }
     if (cmd === "delete" && msg.member.roles.cache.has(config.roles.admin)) {
       await msg.reply("Kanal wird gelöscht...");
-      setTimeout(() => msg.channel.delete().catch(() => {}), 3000);
+      setTimeout(() => msg.channel.delete().catch(noop), 3000);
     }
     if (cmd === "block" && msg.member.roles.cache.has(config.roles.team)) {
       const target = msg.mentions.users.first() || {
@@ -9087,7 +8282,9 @@ function toMonospace(text) {
   return result;
 }
 export function initVoiceChannels(client) {
-  const sendKekseLog = kekseLogFor("Voice System");
+  function sendKekseLog(action, user, details) {
+    return sendActionLog(user, "Voice System", action, details);
+  }
   client.on("voiceStateUpdate", async (oldState, newState) => {
     const { member, guild } = newState;
     if (!member || member.user.bot) return;
@@ -9130,7 +8327,7 @@ export function initVoiceChannels(client) {
           ],
         });
         await newState.setChannel(tempChannel).catch(async () => {
-          await tempChannel.delete().catch(() => {});
+          await tempChannel.delete().catch(noop);
         });
         await sendKekseLog(
           "Voice Lounge erstellt",
@@ -9154,10 +8351,10 @@ export function initVoiceChannels(client) {
       try {
         const freshChannel = await guild.channels
           .fetch(oldChannel.id)
-          .catch(() => null);
+          .catch(returnNull);
         if (freshChannel && freshChannel.members.size === 0) {
           const channelName = freshChannel.name;
-          await freshChannel.delete().catch(() => {});
+          await freshChannel.delete().catch(noop);
           await sendKekseLog(
             "Voice Lounge entfernt",
             member.user,
@@ -9182,18 +8379,14 @@ const RANK_TIERS = ROLES_TIERS.slice().sort(function (a, b) {
   return a.needed - b.needed;
 });
 const invitesTracker = new Map();
-export async function addXP(userId, xpAmount, client, reason) {
+export async function addXP(userId, xpAmount, client) {
   if (xpAmount <= 0) return;
   const userData = await getXpData(userId);
-  const startTier = userData.rang !== undefined ? userData.rang : 0;
-  let currentTier = startTier;
+  let currentTier = userData.rang !== undefined ? userData.rang : 0;
   let currentXp = userData.xp !== undefined ? userData.xp : 0;
   if (currentTier >= ROLES_TIERS.length - 1) {
     currentXp += xpAmount;
     await setXpData(userId, { rang: currentTier, xp: currentXp });
-    if (reason) {
-      await logXp(userId, xpAmount, "plus", reason, currentTier, currentXp);
-    }
     return;
   }
   currentXp += xpAmount;
@@ -9207,23 +8400,10 @@ export async function addXP(userId, xpAmount, client, reason) {
     leveledUp = true;
   }
   await setXpData(userId, { rang: currentTier, xp: currentXp });
-  if (reason) {
-    await logXp(userId, xpAmount, "plus", reason, currentTier, currentXp);
-  }
-  if (leveledUp) {
-    await logXp(
-      userId,
-      0,
-      "rank",
-      `Rang: ${ROLES_TIERS[startTier].name} → ${ROLES_TIERS[currentTier].name}`,
-      currentTier,
-      currentXp,
-    );
-  }
   if (leveledUp && client) {
     try {
       const guild = await client.guilds.fetch(GUILD_ID);
-      const member = await guild.members.fetch(userId).catch(() => null);
+      const member = await guild.members.fetch(userId).catch(returnNull);
       if (member) {
         const rolesToRemove = ROLES_TIERS.map((tier) => tier.id);
         await member.roles.remove(rolesToRemove);
@@ -9236,16 +8416,15 @@ export async function addXP(userId, xpAmount, client, reason) {
 }
 async function applyTierRole(userId, tier, client) {
   const guild = await client.guilds.fetch(GUILD_ID);
-  const member = await guild.members.fetch(userId).catch(() => null);
+  const member = await guild.members.fetch(userId).catch(returnNull);
   if (!member) return;
-  await member.roles.remove(ROLES_TIERS.map((t) => t.id)).catch(() => {});
-  await member.roles.add(ROLES_TIERS[tier].id).catch(() => {});
+  await member.roles.remove(ROLES_TIERS.map((t) => t.id)).catch(noop);
+  await member.roles.add(ROLES_TIERS[tier].id).catch(noop);
 }
-export async function removeXP(userId, amount, client, reason) {
+export async function removeXP(userId, amount, client) {
   if (amount <= 0) return;
   const d = await getXpData(userId);
-  const startTier = d.rang !== undefined ? d.rang : 0;
-  let tier = startTier;
+  let tier = d.rang !== undefined ? d.rang : 0;
   let xp = (d.xp !== undefined ? d.xp : 0) - amount;
   let changed = false;
   while (xp < 0 && tier > 0) {
@@ -9255,18 +8434,7 @@ export async function removeXP(userId, amount, client, reason) {
   }
   if (xp < 0) xp = 0;
   await setXpData(userId, { rang: tier, xp });
-  if (reason) await logXp(userId, amount, "minus", reason, tier, xp);
-  if (changed) {
-    await logXp(
-      userId,
-      0,
-      "rank",
-      `Rang: ${ROLES_TIERS[startTier].name} → ${ROLES_TIERS[tier].name}`,
-      tier,
-      xp,
-    );
-    await applyTierRole(userId, tier, client);
-  }
+  if (changed) await applyTierRole(userId, tier, client);
 }
 const xpCooldown = new Map();
 export function handleMessageXP(message) {
@@ -9330,12 +8498,7 @@ export async function handleGuildMemberAdd(member) {
     ) {
       const previous = await getIData(`joined_${member.id}`);
       if (!previous.awarded) {
-        await addXP(
-          inviteUsed.inviter.id,
-          50,
-          member.client,
-          `Einladung: ${member.user.username}`,
-        );
+        await addXP(inviteUsed.inviter.id, 50, member.client);
         await setIData(`joined_${member.id}`, {
           inviterId: inviteUsed.inviter.id,
           joinedAt: Date.now(),
@@ -9401,12 +8564,7 @@ async function handleInviteLeave(member) {
   await setIData(`joined_${member.id}`, record);
   const before = await getXpData(record.inviterId);
   const tierBefore = before.rang !== undefined ? before.rang : 0;
-  await removeXP(
-    record.inviterId,
-    record.xp,
-    member.client,
-    `Eingeladener User ${member.user.username} hat den Server verlassen`,
-  );
+  await removeXP(record.inviterId, record.xp, member.client);
   const after = await getXpData(record.inviterId);
   const tierAfter = after.rang !== undefined ? after.rang : 0;
   const xpAfter = after.xp !== undefined ? after.xp : 0;
@@ -9429,11 +8587,9 @@ async function handleInviteLeave(member) {
   await setMData("moderation", modData);
   const inviter = await member.client.users
     .fetch(record.inviterId)
-    .catch(function () {
-      return null;
-    });
+    .catch(returnNull);
   if (inviter) {
-    await inviter.send(text).catch(function () {});
+    await inviter.send(text).catch(noop);
   }
   console.log(
     `<@${member.id}> hat den Server innerhalb von 24h verlassen. Einlader <@${record.inviterId}> wurden ${record.xp} XP abgezogen und eine Warnung erteilt.`,
@@ -9449,7 +8605,7 @@ const getHelpData = {
           `Falls du ein Supportanliegen hast, einen Gewinn abholen möchtest (Giveaway oder Event) oder dich für den Clan bewerben willst, erstelle bitte ein Ticket in <#${config.channels.ticket}>.\n\n` +
           "Mit etwas Glück erscheint in öffentlichen Kanälen ein **goldener Keks**. Wer ihn zuerst einsammelt, erhält Kekse.",
       )
-      .setColor("#ffffff");
+      .setColor(EMBED_COLOR);
   },
   getProfileEmbed: async (userId, userUsername, userAvatarURL) => {
     const ecoData = (await getEcoData(userId)) || {};
@@ -9470,7 +8626,7 @@ const getHelpData = {
     return new EmbedBuilder()
       .setTitle(`Profil von ${username}`)
       .setThumbnail(userAvatarURL)
-      .setColor("#ffffff")
+      .setColor(EMBED_COLOR)
       .addFields(
         { name: "Discord-Username", value: username, inline: true },
         { name: "Minecraft-Name", value: mcUsername, inline: true },
@@ -9498,7 +8654,7 @@ const getHelpData = {
   getCommandsEmbed: () => {
     return new EmbedBuilder()
       .setTitle("Befehlsübersicht")
-      .setColor("#ffffff")
+      .setColor(EMBED_COLOR)
       .setDescription(
         "`!bank` (`/bank status`) - Zeige deinen aktuellen Kontostand an\n" +
           "`!bank create` (`/bank create`) - Eröffne ein neues Bankkonto\n" +
@@ -9522,7 +8678,6 @@ const getHelpData = {
           "`!ssp @User x` - Fordert einen Spieler zu Schere-Stein-Papier heraus\n" +
           "`!steal` (`/steal`) - Klaue einmal täglich 1-100 Kekse von einem zufälligen Mitglied (ein Verkohlter Keks schützt davor)\n" +
           "`!inventory` - Zeigt dein Inventar an und löst gekaufte Items ein\n" +
-          "`!trade @User` - Tausche Items und Kekse mit einem anderen Spieler\n" +
           "`!daily` - Hole deine täglichen Kekse ab\n" +
           "`!streak` - Zeigt deine Daily-Streak an",
       );
@@ -9530,7 +8685,7 @@ const getHelpData = {
   getChannelsEmbed: () => {
     return new EmbedBuilder()
       .setTitle("Kanalübersicht")
-      .setColor("#ffffff")
+      .setColor(EMBED_COLOR)
       .setDescription(
         `<#${config.channels.rules}> Hier findest du das offizielle Regelwerk des Servers.\n` +
           `<#${config.channels.news}> Wichtige Neuigkeiten und Ankündigungen werden hier geteilt.\n` +
@@ -9595,17 +8750,17 @@ function createHelpCollector(messageTarget, userId, userUsername) {
     if (interaction.user.id !== userId) {
       return interaction.reply({
         content:
-          "Das gehört dir nicht! Nutze selbst `!help` oder `/help`.",
+          "Du hast diesen Befehl nicht gerufen! Benutze selbst `!help` oder `/help`.",
         flags: [MessageFlags.Ephemeral],
       });
     }
     await interaction.deferUpdate();
     if (interaction.customId === "help_inventory") {
-	  const problem = await getAccountError(interaction.member);
+      const problem = await inventoryAccessError(interaction.member);
       if (problem) {
         return interaction
           .followUp({ content: problem, flags: MessageFlags.Ephemeral })
-          .catch(function () {});
+          .catch(noop);
       }
       console.log(
         `<@${interaction.user.id}> hat !inventory über !help genutzt`,
@@ -9629,10 +8784,10 @@ function createHelpCollector(messageTarget, userId, userUsername) {
     }
     await interaction
       .editReply({ embeds: [newEmbed], components: [helpRow] })
-      .catch(() => {});
+      .catch(noop);
   });
   collector.on("end", async () => {
-    await messageTarget.delete().catch(() => {});
+    await messageTarget.delete().catch(noop);
   });
 }
 export function initHelp(client) {
@@ -10168,21 +9323,16 @@ async function dashLog(level, action, userId, details) {
   console.log(
     `[Dashboard] (${level}) ${action} -> <@${userId}>${details ? " | " + details : ""}`,
   );
-  await kekseLog({
-    footer: "Dashboard",
-    action: `Dashboard: ${action}`,
-    details: `**Ziel:** <@${userId}> (\`${userId}\`)\n**Token:** ${DASHBOARD_LEVEL_NAMES[level] || level}${details ? `\n**Info:** ${details}` : ""}`,
-  });
-}
-function getActiveItems(member, userId, expirations) {
-  if (!member) return [];
-  const list = [];
-  for (const item of Object.values(SHOP_CATALOG)) {
-    if (!item.roleId || !member.roles.cache.has(item.roleId)) continue;
-    const entry = expirations[userId + "_" + item.roleId];
-    list.push({ name: item.name, expiresAt: entry ? entry.expiresAt : null });
-  }
-  return list;
+  const ch = client.channels.cache.get(config.channels.logs);
+  if (!ch) return;
+  const embed = new EmbedBuilder()
+    .setColor(EMBED_COLOR)
+    .setDescription(
+      `**Aktion:** \`Dashboard: ${action}\`\n**Ziel:** <@${userId}> (\`${userId}\`)\n**Token:** ${DASHBOARD_LEVEL_NAMES[level] || level}${details ? `\n**Info:** ${details}` : ""}`,
+    )
+    .setFooter({ text: "Kekse Bot | Dashboard" })
+    .setTimestamp();
+  await ch.send({ embeds: [embed] }).catch(noop);
 }
 async function buildUserDatabase(guild) {
   const Storage = mongoose.model("BotStorage");
@@ -10192,21 +9342,11 @@ async function buildUserDatabase(guild) {
   ]);
   const ecoMap = new Map();
   const txLogs = {};
-  const invLogs = {};
-  const xpLogs = {};
-  const inventories = {};
   for (const doc of ecoDocs) {
     if (/^\d+$/.test(doc.key) && doc.value) ecoMap.set(doc.key, doc.value);
     else if (doc.key.startsWith("tx_") && doc.value?.history)
       txLogs[doc.key.replace("tx_", "")] = doc.value.history;
-    else if (doc.key.startsWith("invlog_") && doc.value?.history)
-      invLogs[doc.key.replace("invlog_", "")] = doc.value.history;
-    else if (doc.key.startsWith("xplog_") && doc.value?.history)
-      xpLogs[doc.key.replace("xplog_", "")] = doc.value.history;
-    else if (doc.key.startsWith("inv_") && doc.value)
-      inventories[doc.key.replace("inv_", "")] = normalizeInventory(doc.value);
   }
-  const expirations = (await dbGet("shop", "expirations")) || {};
   const xpMap = new Map(xpDocs.map((d) => [d.key, d.value || {}]));
   const modData = await getMData("moderation");
   const warnsMap = modData.warns || {};
@@ -10255,10 +9395,9 @@ async function buildUserDatabase(guild) {
       balance: eco.balance ?? 0,
       accountActive: hasAccount && !eco.blocked,
       warns: warnsMap[id] || [],
-      activeItems: getActiveItems(member, id, expirations),
     });
   }
-  return { users, txLogs, invLogs, xpLogs, inventories };
+  return { users, txLogs };
 }
 let statsCache = { time: 0, data: null };
 function collectLogMentions(guild, logs) {
@@ -10352,7 +9491,7 @@ app.get("/api/stats", requireDashboardAuth, async (req, res) => {
     let userCount = globalBotStats.membersJoined;
     let botCount = 0;
     if (guild?.fetchOwner) {
-      const owner = await guild.fetchOwner().catch(() => null);
+      const owner = await guild.fetchOwner().catch(returnNull);
       if (owner) ownerName = owner.user.username;
       userCount = guild.members.cache.filter((m) => !m.user.bot).size;
       botCount = guild.members.cache.filter((m) => m.user.bot).size;
@@ -10366,9 +9505,9 @@ app.get("/api/stats", requireDashboardAuth, async (req, res) => {
       pingDoc && pingDoc.value && Array.isArray(pingDoc.value.history)
         ? pingDoc.value.history
         : [];
-    const { users, txLogs, invLogs, xpLogs, inventories } = guild
+    const { users, txLogs } = guild
       ? await buildUserDatabase(guild)
-      : { users: [], txLogs: {}, invLogs: {}, xpLogs: {}, inventories: {} };
+      : { users: [], txLogs: {} };
     const payload = {
       guild: {
         name: guild?.name || "Kekse Server",
@@ -10394,9 +9533,6 @@ app.get("/api/stats", requireDashboardAuth, async (req, res) => {
       },
       userDatabase: users,
       transactionLogs: txLogs,
-      inventoryLogs: invLogs,
-      xpLogs,
-      inventories,
     };
     statsCache = { time: Date.now(), data: payload };
     res.json(payload);
@@ -10990,7 +10126,7 @@ async function usersActionHandler(req, res) {
       const fail = (m) => {
         throw new Error(m);
       };
-      const member = await guild.members.fetch(userId).catch(() => null);
+      const member = await guild.members.fetch(userId).catch(returnNull);
       const needMember = () => member || fail("User ist nicht auf dem Server.");
       const needAccount = async () => {
         const d = await getEcoData(userId);
@@ -11039,36 +10175,18 @@ async function usersActionHandler(req, res) {
           if (next < 0 || next >= ROLES_TIERS.length)
             fail("Kein weiterer Rang möglich.");
           await setXpData(userId, { rang: next, xp: 0 });
-          await logXp(
-            userId,
-            0,
-            "rank",
-            `Dashboard (${req.dashboardUser.username}): Rang ${ROLES_TIERS[cur].name} → ${ROLES_TIERS[next].name}`,
-            next,
-            0,
-          );
           await applyTierRole(userId, next, client);
           info = `Rang: ${ROLES_TIERS[next].name} (XP auf 0 gesetzt)`;
           break;
         }
         case "add-xp":
           if (isNaN(val) || val <= 0) fail("Ungültige Menge");
-          await addXP(
-            userId,
-            val,
-            client,
-            `Dashboard: ${req.dashboardUser.username}`,
-          );
+          await addXP(userId, val, client);
           info = `+${val} XP`;
           break;
         case "remove-xp":
           if (isNaN(val) || val <= 0) fail("Ungültige Menge");
-          await removeXP(
-            userId,
-            val,
-            client,
-            `Dashboard: ${req.dashboardUser.username}`,
-          );
+          await removeXP(userId, val, client);
           info = `-${val} XP`;
           break;
         case "add-kekse":
@@ -11108,7 +10226,7 @@ async function usersActionHandler(req, res) {
           break;
         }
         case "timeout": {
-          const ms = parseTimeframe(String(duration || ""));
+          const ms = parseDuration(String(duration || ""));
           if (!ms) fail("Ungültige Dauer (z.B. 10m, 2h, 1d)");
           if (ms > 28 * 86400000) fail("Maximal 28 Tage möglich");
           await needMember().timeout(ms, note);
@@ -11240,7 +10358,6 @@ function buildConsoleHelp(actor) {
       header = item.header;
       continue;
     }
-    if (!canUseConsoleCommand(actor, item.key[0], item.key[1])) continue;
     if (header) {
       lines.push(`### ${header}`);
       header = null;
@@ -11389,22 +10506,40 @@ async function getActorIdentity(actor) {
   const account = await getDashboardUser(actor.username);
   const discordId = account && account.discordId ? account.discordId : null;
   const user = discordId
-    ? await client.users.fetch(discordId).catch(function () {
-        return null;
-      })
+    ? await client.users.fetch(discordId).catch(returnNull)
     : null;
   return { id: discordId || client.user.id, user: user || client.user };
 }
 async function sendActionLog(user, footer, action, details) {
-  await kekseLog({ footer, action, user, details });
+  const channel = client.channels.cache.get(config.channels.logs);
+  if (!channel) return;
+  const embed = new EmbedBuilder()
+    .setColor(EMBED_COLOR)
+    .setAuthor({
+      name: user.username,
+      iconURL: user.displayAvatarURL({ size: 512 }),
+    })
+    .setDescription(`**Aktion:** \`${action}\`\n${details}`)
+    .setTimestamp();
+  if (footer) embed.setFooter({ text: `Kekse Bot | ${footer}` });
+  await channel.send({ embeds: [embed] }).catch(noop);
 }
 async function sendModActionLog(user, label, target, reason, extra) {
-  await kekseLog({
-    footer: "Moderation System",
-    user,
-    title: `Mod-Aktion: ${label}`,
-    description: `**Target:** ${target.tag || target.id} (\`${target.id}\`)\n**Grund:** ${reason}${extra ? `\n**Info:** ${extra}` : ""}`,
-  });
+  const channel = client.channels.cache.get(config.channels.logs);
+  if (!channel) return;
+  const embed = new EmbedBuilder()
+    .setColor(EMBED_COLOR)
+    .setAuthor({
+      name: user.username,
+      iconURL: user.displayAvatarURL({ size: 512 }),
+    })
+    .setTitle(`Mod-Aktion: ${label}`)
+    .setDescription(
+      `**Target:** ${target.tag || target.id} (\`${target.id}\`)\n**Grund:** ${reason}${extra ? `\n**Info:** ${extra}` : ""}`,
+    )
+    .setFooter({ text: "Kekse Bot | Moderation System" })
+    .setTimestamp();
+  await channel.send({ embeds: [embed] }).catch(noop);
 }
 async function logDashboardAction(actor, action, userId, data) {
   try {
@@ -11599,7 +10734,7 @@ async function consoleMod(c) {
     console.log(`${c.by} hat sich die Warnungen von <@${userId}> angeschaut`);
     if (!list.length) return ["Keine Warnungen."];
     return list.map(function (warn, i) {
-      return `${i + 1}. ${warn.reason} (von <@${warn.by}>, ${new Date(warn.date).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })})`;
+      return `${i + 1}. ${warn.reason} (von <@${warn.by}>, ${new Date(warn.date).toLocaleString("de-DE", { timeZone: TIMEZONE })})`;
     });
   }
   if (c.action === "unban") {
@@ -11700,12 +10835,7 @@ async function deleteOldMessages(messages, channelId) {
   for (const message of messages) {
     const ok = await message
       .delete()
-      .then(function () {
-        return true;
-      })
-      .catch(function () {
-        return false;
-      });
+      .then(returnTrue, returnFalse);
     if (ok) removed++;
     await new Promise(function (resolve) {
       setTimeout(resolve, 1200);
@@ -11720,9 +10850,6 @@ async function consoleClear(c) {
     throw new Error("Nutzung: clear <kanal> [anzahl] [user ...] [zeit]");
   }
   const channel = resolveConsoleChannel(c.guild, c.tokens[1].text);
-  if (channel.id === config.channels.logs && c.actor.level !== "super") {
-    throw new Error("Der Log-Kanal kann nur von Admin* geleert werden.");
-  }
   if (!channel.messages) {
     throw new Error("In diesem Kanal können keine Nachrichten gelöscht werden.");
   }
@@ -11736,7 +10863,7 @@ async function consoleClear(c) {
       amount = Math.min(Math.max(parseInt(token.text, 10), 1), 500);
     } else if (/^\d+[smhd]$/.test(token.text)) {
       timeframe = token.text;
-      maxAge = parseTimeframe(token.text);
+      maxAge = parseDuration(token.text);
     } else {
       userIds.push(resolveConsoleUser(c.guild, token.text));
     }
@@ -11773,9 +10900,7 @@ async function consoleClear(c) {
   for (let i = 0; i < young.length; i += 100) {
     const result = await channel
       .bulkDelete(young.slice(i, i + 100), true)
-      .catch(function () {
-        return null;
-      });
+      .catch(returnNull);
     deleted += result ? result.size : 0;
   }
   const seconds = ((Date.now() - started) / 1000).toFixed(2);
@@ -11848,9 +10973,7 @@ async function consoleMsg(c) {
     const userId = resolveConsoleUser(guild, tokens[2].text);
     const text = consoleRest(line, tokens, 3);
     if (!text) throw new Error("Text fehlt.");
-    const user = await client.users.fetch(userId).catch(function () {
-      return null;
-    });
+    const user = await client.users.fetch(userId).catch(returnNull);
     if (!user) throw new Error("User konnte nicht gefunden werden.");
     await user.send(text).catch(function () {
       throw new Error("Die DM konnte nicht zugestellt werden.");
@@ -11911,9 +11034,7 @@ async function consoleMsg(c) {
   if (!text) throw new Error("Text fehlt.");
   const target = await channel.messages
     .fetch(tokens[3].text)
-    .catch(function () {
-      return null;
-    });
+    .catch(returnNull);
   if (!target) throw new Error("Nachricht nicht gefunden.");
   if (target.system) await channel.send(text);
   else await target.reply(text);
@@ -11932,7 +11053,7 @@ async function postTicketPanel(channel) {
     .setDescription(
       `Wähle eins der Themen um ein Ticket zu erstellen. Ein Team-Mitglied wird sich schnellstmöglich um dein Anliegen kümmern.\n\n⚙️ **Support** → Allgemeine Support-Anliegen\n🎉 **Abholung** → Abholung von Giveaways und Events\n✉️ **Bewerbung** → Clan-Bewerbungen`,
     )
-    .setColor("#ffffff");
+    .setColor(EMBED_COLOR);
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("t_Support")
@@ -11971,7 +11092,7 @@ async function postDailyPanel(channel, setupId, description) {
     .setDescription(
       `${description}\n\nKlicke auf den Button unten, um dein Daily abzuholen. Du kannst es auch mit !daily abholen.`,
     )
-    .setColor(0xffffff);
+    .setColor(EMBED_COLOR);
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`daily_claim_${setupId}`)
@@ -11983,7 +11104,7 @@ async function postDailyPanel(channel, setupId, description) {
 }
 async function postDashboardInfoPanel(channel) {
   const infoEmbed = new EmbedBuilder()
-    .setColor("#ffffff")
+    .setColor(EMBED_COLOR)
     .setTitle(`Dashboard Login`)
     .setDescription(`So meldest du dich im Dashboard an:`)
     .addFields(
@@ -12104,9 +11225,7 @@ async function consoleTicket(c) {
     c.tokens[3] && /^\d+$/.test(c.tokens[3].text)
       ? Math.max(1, parseInt(c.tokens[3].text, 10))
       : 7;
-  const target = await client.users.fetch(userId).catch(function () {
-    return null;
-  });
+  const target = await client.users.fetch(userId).catch(returnNull);
   await blockUser(
     userId,
     target ? target.username : "Unbekannt",
@@ -12292,7 +11411,7 @@ async function consoleBackup(c) {
   console.log(`${c.by} hat !backups genutzt.`);
   if (!backups.length) return ["Es sind keine Backups vorhanden."];
   return backups.map(function (backup) {
-    return `${backup.id} | ${backup.file} | ${(backup.size / 1048576).toFixed(2)} MB | ${new Date(backup.mtime).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}`;
+    return `${backup.id} | ${backup.file} | ${(backup.size / 1048576).toFixed(2)} MB | ${new Date(backup.mtime).toLocaleString("de-DE", { timeZone: TIMEZONE })}`;
   });
 }
 async function consoleSys(c) {
@@ -12544,7 +11663,7 @@ function updateLeftUsers(mutator) {
     mutator(left);
     await dbSet("retention", "left_users", left);
   });
-  leftQueue = run.catch(function () {});
+  leftQueue = run.catch(noop);
   return run;
 }
 function purgeCountingData(userId, guild) {
@@ -12572,13 +11691,11 @@ function purgeCountingData(userId, guild) {
     recalcKing();
     await saveCounting();
     if (wasKing && kingId && guild) {
-      const newKing = await guild.members.fetch(kingId).catch(function () {
-        return null;
-      });
+      const newKing = await guild.members.fetch(kingId).catch(returnNull);
       if (newKing)
         await newKing.roles
           .add(config.roles.countingKing)
-          .catch(function () {});
+          .catch(noop);
     }
     return true;
   });
@@ -12655,9 +11772,7 @@ async function collectUserNames(userId, member) {
   if (member) names.add(member.user.username);
   const eco = await getEcoData(userId);
   if (eco && eco.username) names.add(eco.username);
-  const fetched = await client.users.fetch(userId).catch(function () {
-    return null;
-  });
+  const fetched = await client.users.fetch(userId).catch(returnNull);
   if (fetched) names.add(fetched.username);
   return [...names].filter(Boolean);
 }
@@ -12732,9 +11847,7 @@ async function purgeLogFiles(userId, names) {
       });
     }
     const full = path.join(LOG_DIR, file);
-    const raw = await fs.promises.readFile(full, "utf8").catch(function () {
-      return null;
-    });
+    const raw = await fs.promises.readFile(full, "utf8").catch(returnNull);
     if (raw === null) continue;
     const lines = raw.split("\n").filter(Boolean);
     const kept = lines.filter(function (line) {
@@ -12759,7 +11872,7 @@ function updateShopExpirations(mutator) {
     await dbSet("shop", "expirations", data);
     return result;
   });
-  shopQueue = run.catch(function () {});
+  shopQueue = run.catch(noop);
   return run;
 }
 function addShopExpiration(userId, roleId, name, expiresAt) {
@@ -12803,19 +11916,14 @@ async function checkShopExpirations() {
     if (member.roles.cache.has(entry.roleId)) {
       const removed = await member.roles
         .remove(entry.roleId)
-        .then(function () {
-          return true;
-        })
-        .catch(function () {
-          return false;
-        });
+        .then(returnTrue, returnFalse);
       if (!removed) continue;
       console.log(
         `<@${member.id}>: ${entry.name} ist abgelaufen und wurde entfernt.`,
       );
       await member
         .send(`Dein **${entry.name}** ist abgelaufen und wurde entfernt!`)
-        .catch(function () {});
+        .catch(noop);
     }
     finished.push(key);
   }
@@ -12835,8 +11943,9 @@ async function purgeUserData(userId, options) {
     });
   }
   const names = await collectUserNames(userId, member);
-  const parts = []; 
-  if (await deleteStorageKeys("economy", [userId, "tx_" + userId, "inv_" + userId, "invlog_" + userId, "xplog_" + userId, "advent2026_" + userId])) parts.push("Konto und Transaktionen");
+  const parts = [];
+  if (await deleteStorageKeys("economy", [userId, "tx_" + userId]))  
+  if (await deleteStorageKeys("economy", [userId, "tx_" + userId, "inv_" + userId])) parts.push("Konto und Transaktionen");
   if (await deleteStorageKeys("xp", [userId])) parts.push("XP und Rang");
   if (await purgeInviteData(userId)) parts.push("Einladungsdaten");
   if (await purgeCountingData(userId, guild)) parts.push("Counting-Stand");
@@ -12863,12 +11972,7 @@ async function purgeUserData(userId, options) {
       if (!member.roles.cache.has(roleId)) continue;
       const removed = await member.roles
         .remove(roleId)
-        .then(function () {
-          return true;
-        })
-        .catch(function () {
-          return false;
-        });
+        .then(returnTrue, returnFalse);
       if (!removed) failed.push(roleId);
     }
     parts.push(
@@ -12899,7 +12003,7 @@ async function cleanupLogFiles() {
       .then(function () {
         removed++;
       })
-      .catch(function () {});
+      .catch(noop);
   }
   return removed;
 }
@@ -12950,9 +12054,7 @@ async function cleanupEndedGiveaways() {
   return removed;
 }
 async function cleanupDepartedUsers() {
-  const guild = await client.guilds.fetch(GUILD_ID).catch(function () {
-    return null;
-  });
+  const guild = await client.guilds.fetch(GUILD_ID).catch(returnNull);
   if (!guild || guild.members.cache.size < guild.memberCount * 0.9) return 0;
   const model = storageModel();
   const [economyDocs, xpDocs, inviteDocs] = await Promise.all([
@@ -13000,9 +12102,7 @@ async function cleanupLogChannel() {
   const cutoff = Date.now() - RETENTION_MS;
   const channel = await client.channels
     .fetch(config.channels.logs)
-    .catch(function () {
-      return null;
-    });
+    .catch(returnNull);
   if (!channel || !channel.isTextBased()) return 0;
   let removed = 0;
   while (removed < 1500) {
@@ -13018,12 +12118,7 @@ async function cleanupLogChannel() {
     for (const message of expired) {
       const ok = await message
         .delete()
-        .then(function () {
-          return true;
-        })
-        .catch(function () {
-          return false;
-        });
+        .then(returnTrue, returnFalse);
       if (ok) deleted++;
       await new Promise(function (r) {
         setTimeout(r, 1200);
@@ -13071,7 +12166,7 @@ client.on("guildMemberAdd", async function (member) {
   if (member.guild.id !== GUILD_ID) return;
   await updateLeftUsers(function (left) {
     delete left[member.id];
-  }).catch(function () {});
+  }).catch(noop);
 });
 process.on("unhandledRejection", (reason, promise) => {
   console.error("Unhandled Rejection:", reason);
@@ -13709,7 +12804,7 @@ async function handleSlashCommand(interaction) {
               "Die Wiederherstellung konnte nicht gestartet werden. Details stehen im Log.",
             flags: [MessageFlags.Ephemeral],
           })
-          .catch(() => {});
+          .catch(noop);
       }
       return;
     }
@@ -13739,13 +12834,23 @@ async function handleSlashCommand(interaction) {
       flags: [MessageFlags.Ephemeral],
     });
   }
-  const sendKekseLog = (cmdName, target, content) =>
-    kekseLog({
-      footer: "Message System",
-      action: `/${cmdName}`,
-      user,
-      details: `**Ziel:** ${target}\n**Inhalt:**\n\`\`\`${content || "Kein Inhalt"}\`\`\``,
-    });
+  const sendKekseLog = async (cmdName, target, content) => {
+    const logChannel = client.channels.cache.get(config.channels.logs);
+    if (logChannel) {
+      const kekseEmbed = new EmbedBuilder()
+        .setColor(EMBED_COLOR)
+        .setAuthor({
+          name: user.username,
+          iconURL: user.displayAvatarURL({ size: 512 }),
+        })
+        .setDescription(
+          `**Aktion:** \`/${cmdName}\`\n**Ziel:** ${target}\n**Inhalt:**\n\`\`\`${content || "Kein Inhalt"}\`\`\``,
+        )
+        .setFooter({ text: "Kekse Bot | Message System" })
+        .setTimestamp();
+      await logChannel.send({ embeds: [kekseEmbed] }).catch(noop);
+    }
+  };
   if (commandName === "leaderboard") {
     const StorageModel = mongoose.model("BotStorage");
     const sorted = await StorageModel.find(
@@ -13757,7 +12862,7 @@ async function handleSlashCommand(interaction) {
       .lean();
     const embed = new EmbedBuilder()
       .setTitle("🏆 Top 5 Balance")
-      .setColor("#ffffff")
+      .setColor(EMBED_COLOR)
       .setDescription(
         sorted
           .map(
@@ -13813,7 +12918,7 @@ async function handleSlashCommand(interaction) {
   if (commandName === "dm") {
     const userId = options.getString("userid");
     const text = options.getString("text");
-    const targetUser = await client.users.fetch(userId).catch(() => null);
+    const targetUser = await client.users.fetch(userId).catch(returnNull);
     if (!targetUser) {
       return interaction.reply({
         content: "User konnte nicht gefunden werden. Ungültige ID?",
@@ -13881,16 +12986,25 @@ async function handleSlashCommand(interaction) {
       .editReply({
         content: `**Pong!**\n- API-Latenz: \`${roundtrip}ms\`\n- WebSocket: \`${wsPing}ms\``,
       })
-      .catch(() => {});
+      .catch(noop);
+    const logChannel = client.channels.cache.get(config.channels.logs);
     console.log(
       `<@${user.id}> hat eine Pingabfrage gestartet. Antwort: API-Latenz:${roundtrip}ms , WebSocket:${wsPing}ms`,
     );
-    await kekseLog({
-      footer: "System Check",
-      action: "/ping",
-      user,
-      details: `**Ergebnis:** RT: \`${roundtrip}ms\` | WS: \`${wsPing}ms\``,
-    });
+    if (logChannel) {
+      const kekseLog = new EmbedBuilder()
+        .setColor(EMBED_COLOR)
+        .setAuthor({
+          name: user.username,
+          iconURL: user.displayAvatarURL({ size: 512 }),
+        })
+        .setDescription(
+          `**Aktion:** \`/ping\`\n**Ergebnis:** RT: \`${roundtrip}ms\` | WS: \`${wsPing}ms\``,
+        )
+        .setFooter({ text: "Kekse Bot | System Check" })
+        .setTimestamp();
+      await logChannel.send({ embeds: [kekseLog] }).catch(noop);
+    }
   }
   if (commandName === "clear") {
     if (!member.roles.cache.has(config.roles.team)) {
@@ -13924,7 +13038,7 @@ async function handleSlashCommand(interaction) {
         for (const msg of fetched.values()) {
           if (targetUser && msg.author.id !== targetUser.id) continue;
           if (timeframe) {
-            const ms = parseTimeframe(timeframe);
+            const ms = parseDuration(timeframe);
             if (Date.now() - msg.createdTimestamp > ms) continue;
           }
           messagesToDelete.push(msg);
@@ -13958,14 +13072,14 @@ async function handleSlashCommand(interaction) {
       }
       if (oldMsgs.length > 0) {
         for (let i = 0; i < oldMsgs.length; i++) {
-          await oldMsgs[i].delete().catch(() => {});
+          await oldMsgs[i].delete().catch(noop);
           deletedCount++;
           if (deletedCount % 5 === 0) {
             await interaction
               .editReply({
                 content: ` Lösche alte Nachrichten: **${deletedCount}/${messagesToDelete.length}**...`,
               })
-              .catch(() => {});
+              .catch(noop);
           }
           await new Promise((r) => setTimeout(r, 1200));
         }
@@ -13983,13 +13097,22 @@ async function handleSlashCommand(interaction) {
     console.log(
       `<@${user.id}> hat die "clear"-Funktion genutzt: ${deletedCount} innerhalb von ${duration}s in ${targetChannel} gelöscht`,
     );
-    const userList = targetUser ? `<@${targetUser.id}>` : "Alle User";
-    await kekseLog({
-      footer: "Moderation System",
-      action: "Clear",
-      user,
-      details: `\n**Kanal:** <#${targetChannel.id}>\n**Anzahl:** ${deletedCount}\n**Filter (User):** ${userList}\n**Zeitrahmen:** ${timeframe || "Keiner"}\n**Dauer:** ${duration}s`,
-    });
+    const logChannel = client.channels.cache.get(config.channels.logs);
+    if (logChannel) {
+      const userList = targetUser ? `<@${targetUser.id}>` : "Alle User";
+      const logEmbed = new EmbedBuilder()
+        .setColor(EMBED_COLOR)
+        .setAuthor({
+          name: user.username,
+          iconURL: user.displayAvatarURL({ size: 512 }),
+        })
+        .setDescription(
+          `**Aktion:** \`Clear\`\n\n**Kanal:** <#${targetChannel.id}>\n**Anzahl:** ${deletedCount}\n**Filter (User):** ${userList}\n**Zeitrahmen:** ${timeframe || "Keiner"}\n**Dauer:** ${duration}s`,
+        )
+        .setFooter({ text: "Kekse Bot | Moderation System" })
+        .setTimestamp();
+      await logChannel.send({ embeds: [logEmbed] }).catch(noop);
+    }
   }
   if (commandName === "giveaway") {
     if (!member.roles.cache.has(config.roles.team)) {
@@ -14118,7 +13241,7 @@ async function handleSlashCommand(interaction) {
       .setDescription(
         `Wähle eins der Themen um ein Ticket zu erstellen. Ein Team-Mitglied wird sich schnellstmöglich um dein Anliegen kümmern.\n\n⚙️ **Support** → Allgemeine Support-Anliegen\n🎉 **Abholung** → Abholung von Giveaways und Events\n✉️ **Bewerbung** → Clan-Bewerbungen`,
       )
-      .setColor("#ffffff");
+      .setColor(EMBED_COLOR);
     const panelRow = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId("t_Support")
@@ -14178,13 +13301,25 @@ async function handleSlashCommand(interaction) {
     }
   }
   let moderationData = (await getMData("moderation")) || { warns: {} };
-  const sendModLog = (action, target, reason, extra = null) =>
-    kekseLog({
-      footer: "Moderation System",
-      user,
-      title: `🛠️ Mod-Aktion: ${action}`,
-      description: `**Target:** ${target.tag || target.id} (\`${target.id}\`)\n**Grund:** ${reason}${extra ? `\n**Info:** ${extra}` : ""}`,
-    });
+  const sendModLog = async (action, target, reason, extra = null) => {
+    const logChannel = await client.channels
+      .fetch(config.channels.logs)
+      .catch(returnNull);
+    if (!logChannel) return;
+    const kekseEmbed = new EmbedBuilder()
+      .setColor(EMBED_COLOR)
+      .setAuthor({
+        name: user.username,
+        iconURL: user.displayAvatarURL({ size: 512 }),
+      })
+      .setTitle(`🛠️ Mod-Aktion: ${action}`)
+      .setDescription(
+        `**Target:** ${target.tag || target.id} (\`${target.id}\`)\n**Grund:** ${reason}${extra ? `\n**Info:** ${extra}` : ""}`,
+      )
+      .setFooter({ text: "Kekse Bot | Moderation System" })
+      .setTimestamp();
+    await logChannel.send({ embeds: [kekseEmbed] }).catch(noop);
+  };
   if (commandName === "timeout") {
     const targetUser = options.getUser("nutzer");
     const durationStr = options.getString("dauer");
@@ -14195,7 +13330,7 @@ async function handleSlashCommand(interaction) {
         content: " Format: 10s, 5m, 2h, 1d",
         flags: [MessageFlags.Ephemeral],
       });
-    const durationMs = parseTimeframe(durationStr);
+    const durationMs = parseDuration(durationStr);
     if (durationMs === 0)
       return interaction.reply({
         content: " Ungültige Zeitangabe.",
@@ -14375,7 +13510,7 @@ async function handleSlashCommand(interaction) {
     }
     const embed = new EmbedBuilder()
       .setTitle(`Warnungen: ${targetUser.username}`)
-      .setColor("#ffffff")
+      .setColor(EMBED_COLOR)
       .setDescription(
         userWarns
           .map((w, i) => `**${i + 1}.** ${w.reason} (von <@${w.by}>)`)
@@ -14421,7 +13556,7 @@ async function handleSlashCommand(interaction) {
         sorted.map(([id, s], i) => `${i + 1}. <@${id}> • ${s}`).join("\n") ||
           "Keine Daten",
       )
-      .setColor("#ffffff")
+      .setColor(EMBED_COLOR)
       .setFooter({ text: "Kekse Clan" });
     await interaction.reply({ embeds: [embed] });
     console.log(`<@${user.id}> hat die "top"-Funktion genutzt`);
@@ -14438,12 +13573,21 @@ async function handleSlashCommand(interaction) {
     countingData.currentNumber = newNum;
     countingData.direction = newNum < 0 ? -1 : 1;
     await saveCounting();
-    await kekseLog({
-      footer: "Counting System",
-      action: "Counting Reset (Admin)",
-      user,
-      details: `Die Zahl wurde manuell auf **${newNum}** gesetzt.`,
-    });
+    const logChannel = client.channels.cache.get(config.channels.logs);
+    if (logChannel) {
+      const logEmbed = new EmbedBuilder()
+        .setColor(EMBED_COLOR)
+        .setAuthor({
+          name: user.username,
+          iconURL: user.displayAvatarURL({ size: 512 }),
+        })
+        .setDescription(
+          `**Aktion:** \`Counting Reset (Admin)\`\nDie Zahl wurde manuell auf **${newNum}** gesetzt.`,
+        )
+        .setFooter({ text: "Kekse Bot | Counting System" })
+        .setTimestamp();
+      await logChannel.send({ embeds: [logEmbed] }).catch(noop);
+    }
     await interaction.reply({
       content: ` Die nächste Zahl wurde auf **${newNum}** gesetzt.`,
       flags: [MessageFlags.Ephemeral],
@@ -14470,7 +13614,7 @@ async function handleSlashCommand(interaction) {
       .setDescription(
         `${description}\n\nKlicke auf den Button, um deine täglichen Kekse abzuholen. Du kannst diese auch mit \`!daily\` abholen.`,
       )
-      .setColor(0xffffff);
+      .setColor(EMBED_COLOR);
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`daily_claim_${setupId}`)
@@ -14507,7 +13651,7 @@ async function handleSlashCommand(interaction) {
           "**/blackjack** `<Einsatz>` - Gewinne im Kartenspiel gegen den Dealer\n" +
           "**/slot** `<Einsatz>` - Drehe an der Slotmaschine",
       )
-      .setColor("#ffffff");
+      .setColor(EMBED_COLOR);
     return interaction.reply({ embeds: [listEmbed] });
   }
   if (
@@ -14685,7 +13829,7 @@ async function handleSlashCommand(interaction) {
       } else if (jackpotState.announceMessage) {
         await jackpotState.announceMessage
           .edit({ embeds: [buildJackpotEmbed(extraText)] })
-          .catch(() => {});
+          .catch(noop);
       }
       const userChance = ((betAmount / jackpotState.totalPool) * 100).toFixed(
         1,
@@ -14719,7 +13863,7 @@ async function handleSlashCommand(interaction) {
         });
       }
       const todayStr = new Date().toLocaleDateString("de-DE", {
-        timeZone: "Europe/Berlin",
+        timeZone: TIMEZONE,
       });
       if (userData.hl_cooldown_date !== todayStr) {
         userData.hl_cooldown_date = todayStr;
@@ -14812,7 +13956,7 @@ async function handleSlashCommand(interaction) {
     if (subCommand === "help") {
       const helpEmbed = new EmbedBuilder()
         .setTitle("🏦 Bank-System Hilfe")
-        .setColor(0xffffff)
+        .setColor(EMBED_COLOR)
         .setDescription("Hier findest du alle verfügbaren Befehle:")
         .addFields(
           {
@@ -14898,7 +14042,7 @@ async function handleSlashCommand(interaction) {
           name: "Neuer Kontostand",
           value: `${userData.balance} Kekse`,
         })
-        .setColor(0xffffff);
+        .setColor(EMBED_COLOR);
       const getEmbed = new EmbedBuilder()
         .setTitle("Kekse erhalten!")
         .setDescription(
@@ -14908,7 +14052,7 @@ async function handleSlashCommand(interaction) {
           name: "Neuer Kontostand",
           value: `${targetData.balance} Kekse`,
         })
-        .setColor(0xffffff);
+        .setColor(EMBED_COLOR);
       await interaction.reply({
         embeds: [payEmbed],
         flags: [MessageFlags.Ephemeral],
@@ -14938,7 +14082,7 @@ async function handleSlashCommand(interaction) {
         .send({
           content: `Dein aktueller Kontostand beträgt: **${userData.balance || 0} Kekse** 🍪`,
         })
-        .catch(() => {});
+        .catch(noop);
       return interaction.reply({
         content: "✅ Dein aktueller Kontostand wurde dir per DM zugestellt.",
         flags: [MessageFlags.Ephemeral],
@@ -14949,7 +14093,7 @@ async function handleSlashCommand(interaction) {
   if (commandName === "remind") {
     const timeStr = options.getString("zeit");
     const reason = options.getString("grund");
-    const ms = parseTimeframe(timeStr);
+    const ms = parseDuration(timeStr);
     if (!ms || ms < 10000) {
       return interaction.reply({
         content:
@@ -14972,12 +14116,21 @@ async function handleSlashCommand(interaction) {
       ephemeral: false,
       allowedMentions: { parse: [] },
     });
-    await kekseLog({
-      footer: "Reminder System",
-      action: "Reminder gesetzt",
-      user,
-      details: `**Zeitraum:** ${timeStr}\n**Grund:** ${reason}`,
-    });
+    const logChannel = client.channels.cache.get(config.channels.logs);
+    if (logChannel) {
+      const logEmbed = new EmbedBuilder()
+        .setColor(EMBED_COLOR)
+        .setAuthor({
+          name: user.username,
+          iconURL: user.displayAvatarURL({ size: 512 }),
+        })
+        .setDescription(
+          `**Aktion:** \`Reminder gesetzt\`\n**Zeitraum:** ${timeStr}\n**Grund:** ${reason}`,
+        )
+        .setFooter({ text: "Kekse Bot | Reminder System" })
+        .setTimestamp();
+      await logChannel.send({ embeds: [logEmbed] }).catch(noop);
+    }
   }
   if (commandName === "zweitaccount") {
     if (
@@ -15019,11 +14172,20 @@ async function handleSlashCommand(interaction) {
         content: `✅ Die Accounts <@${input1}> und <@${input2}> wurden erfolgreich verknüpft.`,
         flags: [MessageFlags.Ephemeral],
       });
-      await kekseLog({
-        action: "Zweitaccount verknüpft",
-        user,
-        details: `**Accounts:** <@${input1}> und <@${input2}>\n**Gruppe Gesamt:** ${finalGroup.map((uid) => `<@${uid}>`).join(", ")}`,
-      });
+      const logChannel = client.channels.cache.get(config.channels.logs);
+      if (logChannel) {
+        const logEmbed = new EmbedBuilder()
+          .setColor(EMBED_COLOR)
+          .setAuthor({
+            name: user.username,
+            iconURL: user.displayAvatarURL({ size: 512 }),
+          })
+          .setDescription(
+            `**Aktion:** \`Zweitaccount verknüpft\`\n**Accounts:** <@${input1}> und <@${input2}>\n**Gruppe Gesamt:** ${finalGroup.map((uid) => `<@${uid}>`).join(", ")}`,
+          )
+          .setTimestamp();
+        await logChannel.send({ embeds: [logEmbed] }).catch(noop);
+      }
       console.log(`<@${user.id}> hat einen Zweitaccount verifiziert`);
     }
     if (subCommand === "remove") {
@@ -15056,11 +14218,20 @@ async function handleSlashCommand(interaction) {
         content: `✅ Der Account <@${targetId}> wurde aus dem Netzwerk gelöst.`,
         flags: [MessageFlags.Ephemeral],
       });
-      await kekseLog({
-        action: "Zweitaccount entfernt",
-        user,
-        details: `**Account:** <@${targetId}>\n**Vorherige Gruppe:** ${fullGroup.map((uid) => `<@${uid}>`).join(", ")}`,
-      });
+      const logChannel = client.channels.cache.get(config.channels.logs);
+      if (logChannel) {
+        const logEmbed = new EmbedBuilder()
+          .setColor(EMBED_COLOR)
+          .setAuthor({
+            name: user.username,
+            iconURL: user.displayAvatarURL({ size: 512 }),
+          })
+          .setDescription(
+            `**Aktion:** \`Zweitaccount entfernt\`\n**Account:** <@${targetId}>\n**Vorherige Gruppe:** ${fullGroup.map((uid) => `<@${uid}>`).join(", ")}`,
+          )
+          .setTimestamp();
+        await logChannel.send({ embeds: [logEmbed] }).catch(noop);
+      }
       console.log(`<@${user.id}> hat einen Zweitaccount entfernt`);
     }
   }
@@ -15111,9 +14282,7 @@ client.once("clientReady", async () => {
     initBackups(client);
     initRefunds(client);
     initInventory(client);
-    initTrade(client);
     initGoldenCookie(client);
-	clean(client);
     setInterval(() => wage().catch(console.error), 60 * 1000);
     console.log(`Server-Sync gestartet...`);
     console.log(`Bot online: ${client.user.tag}`);
