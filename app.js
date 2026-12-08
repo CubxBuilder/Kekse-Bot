@@ -2267,30 +2267,11 @@ export async function initEconomySystem(client) {
       const setupId = args[1];
       if (!setupId) {
         console.log(`Reply ${msg.author.username}: setup_id is missing`);
-        return msg.reply({
-          content: "setup_id is missing",
-        });
+        return msg.reply({ content: "setup_id is missing" });
       }
       const description =
         args.slice(2).join(" ") || "Hole dir hier deine täglichen Kekse ab!";
-      await setEcoData(`setup_${setupId}`, {
-        description: description,
-        exists: true,
-      });
-      const embed = new EmbedBuilder()
-        .setTitle(":cookie: Tägliche Kekse")
-        .setDescription(
-          `${description}\n\nKlicke auf den Button, um deine täglichen Kekse abzuholen. Du kannst diese auch mit \`!daily\` abholen.`,
-        )
-        .setColor(EMBED_COLOR);
-      const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId(`daily_claim_${setupId}`)
-          .setLabel("Kekse abholen")
-          .setStyle(ButtonStyle.Success)
-          .setEmoji("🍪"),
-      );
-      await msg.channel.send({ embeds: [embed], components: [row] });
+      await postDailyPanel(msg.channel, setupId, description);
       console.log(`Neues Daily Setup erstellt. (daily_claim_${setupId})`);
       return msg.delete().catch(noop);
     }
@@ -4025,218 +4006,8 @@ export async function initEconomySystem(client) {
         }
         if (SHOP_CATALOG[itemType])
           return handleShopItem(interaction, itemType, confirmed);
-        const SHOP_ITEMS = {
-          giveaway: {
-            roleId: config.roles.giveawayDouble,
-            name: "Double Chance Giveaway",
-            duration: null,
-            price: 10000,
-          },
-          puffer: {
-            roleId: config.roles.countingPuffer,
-            name: "Counting Puffer",
-            duration: null,
-            price: 2500,
-          },
-          xp30: {
-            roleId: config.roles.countingXp30,
-            name: "Counting XP Booster (30 Min)",
-            duration: 30 * 60 * 1000,
-            price: 5000,
-          },
-          xp60: {
-            roleId: config.roles.countingXp60,
-            name: "Counting XP Booster (60 Min)",
-            duration: 60 * 60 * 1000,
-            price: 10000,
-          },
-          xpUp: {
-            name: "+ XP Rangsystem",
-            duration: null,
-          },
-          rankUp: {
-            name: "+ Rang-Upgrade",
-            duration: null,
-          },
-          vip: {
-            roleId: config.roles.vip,
-            name: "VIP-Rolle (7d)",
-            duration: 7 * 24 * 60 * 60 * 1000,
-            price: 500000,
-          },
-        };
-        const item = SHOP_ITEMS[itemType];
-        if (!item) {
-          console.log(
-            `Reply ${interaction.user.username}: Dieses Item existiert nicht.`,
-          );
-          return respond({
-            content: "Dieses Item existiert nicht!",
-            flags: MessageFlags.Ephemeral,
-          });
-        }
-        if (member.roles.cache.has(item.roleId)) {
-          console.log(
-            `Reply ${interaction.user.username}: Du besitzt das Item ${item.name} bereits.`,
-          );
-          return respond({
-            content: `Du besitzt das Item **${item.name}** bereits!`,
-            flags: MessageFlags.Ephemeral,
-          });
-        }
-        const freshData = (await getEcoData(interaction.user.id)) || {};
-        if (freshData.blocked) {
-          return respond({
-            content: ACCOUNT_BLOCKED_TEXT,
-            flags: MessageFlags.Ephemeral,
-          });
-        }
-        const balance = freshData.balance || 0;
-        const price = getItemPrice(item.price, balance);
-        if (balance < price) {
-          console.log(
-            `Reply ${interaction.user.username}: Du hast nicht genug Kekse für diesen Kauf! 1x ${item.name} kostet ${formatNumber(price)} Kekse (Du hast: ${formatNumber(balance)}).`,
-          );
-          return respond({
-            content: `Du hast nicht genug Kekse für diesen Kauf! 1x **${item.name}** kostet **${formatNumber(price)} Kekse** (Du hast: ${formatNumber(balance)}).`,
-            flags: MessageFlags.Ephemeral,
-          });
-        }
-        if (!confirmed) {
-          const confirmEmbed = new EmbedBuilder()
-            .setColor(EMBED_COLOR)
-            .setTitle("Kaufbestätigung")
-            .setDescription(
-              `Item: **${item.name}**\nPreis: **${formatNumber(price)} Kekse**\nDein Kontostand: ${formatNumber(balance)} Kekse\nNach dem Kauf: ${formatNumber(balance - price)} Kekse`,
-            );
-          const confirmRow = new ActionRowBuilder().addComponents(
-            new ButtonBuilder()
-              .setCustomId(`shop_confirm_${itemType}`)
-              .setLabel("Kaufen")
-              .setStyle(ButtonStyle.Success),
-            new ButtonBuilder()
-              .setCustomId("shopcancel")
-              .setLabel("Abbrechen")
-              .setStyle(ButtonStyle.Secondary),
-          );
-          console.log(
-            `Reply ${interaction.user.username}: Kaufbestätigung für ${item.name} (${formatNumber(price)} Kekse). [Button]`,
-          );
-          return interaction.reply({
-            embeds: [confirmEmbed],
-            components: [confirmRow],
-            flags: MessageFlags.Ephemeral,
-          });
-        }
-        try {
-          freshData.balance = balance - price;
-          if (!freshData.userId) freshData.userId = interaction.user.id;
-          if (!freshData.username)
-            freshData.username = interaction.user.username;
-          if (item.duration) {
-            await addShopExpiration(
-              interaction.user.id,
-              item.roleId,
-              item.name,
-              Date.now() + item.duration,
-            );
-          }
-          await member.roles.add(item.roleId);
-          await setEcoData(interaction.user.id, freshData);
-          await logTransaction(
-            interaction.user.id,
-            price,
-            "minus",
-            `Shop: ${item.name}`,
-          );
-          console.log(
-            `<@${interaction.user.id}> hat ${item.name} im Shop erworben.`,
-          );
-          console.log(
-            `Reply ${interaction.user.username}: Kauf erfolgreich: Du hast ${item.name} erhalten!`,
-          );
-          await respond({
-            content: `Kauf erfolgreich: Du hast **${item.name}** erhalten!`,
-            flags: MessageFlags.Ephemeral,
-          });
-          addXP(interaction.user.id, 100, client);
-          await sendPurchaseReceipt(
-            interaction.user,
-            item.name,
-            price,
-            freshData.balance,
-          );
-        } catch (error) {
-          console.error("Fehler beim Shop-Kauf:", error);
-          console.log(
-            `Reply ${interaction.user.username}: Es gab einen Fehler beim Verarbeiten deines Kaufs.`,
-          );
-          const payload = {
-            content: "Es gab einen Fehler beim Verarbeiten deines Kaufs!",
-            flags: MessageFlags.Ephemeral,
-          };
-          return interaction.replied || interaction.deferred
-            ? interaction.followUp(payload)
-            : interaction.reply(payload);
-        }
-      }
-      if (
-        interaction.isModalSubmit() &&
-        interaction.customId === "shopmodal_xp"
-      ) {
-        const member = interaction.member;
-        const amount = parseInt(
-          interaction.fields.getTextInputValue("xp_amount").replace(/\./g, ""),
-          10,
-        );
-        if (!Number.isInteger(amount) || amount < 1) {
-          return interaction.reply({
-            content: "Bitte gib eine gültige Zahl ein!",
-            flags: MessageFlags.Ephemeral,
-          });
-        }
-        const data = (await getEcoData(interaction.user.id)) || {};
-        if (data.blocked) {
-          return interaction.reply({
-            content: ACCOUNT_BLOCKED_TEXT,
-            flags: MessageFlags.Ephemeral,
-          });
-        }
-        const bought = getXpBoughtToday(data);
-        const remaining = XP_DAILY_CAP - bought;
-        if (amount > remaining) {
-          return interaction.reply({
-            content: `Du kannst heute nur noch **${formatNumber(Math.max(0, remaining))} XP** kaufen.`,
-            flags: MessageFlags.Ephemeral,
-          });
-        }
-        const balance = data.balance || 0;
-        const price = Math.ceil(
-          amount * getXpPrice(balance, getRankIndex(member)),
-        );
-        if (balance < price) {
-          return interaction.reply({
-            content: `Du hast nicht genug Kekse! ${formatNumber(amount)} XP kosten **${formatNumber(price)} Kekse** (Du hast: ${formatNumber(balance)}).`,
-            flags: MessageFlags.Ephemeral,
-          });
-        }
-        data.balance = balance - price;
-        data.xpBought = {
-          day: new Date().toISOString().slice(0, 10),
-          amount: bought + amount,
-        };
-        if (!data.userId) data.userId = interaction.user.id;
-        if (!data.username) data.username = interaction.user.username;
-        await setEcoData(interaction.user.id, data);
-        await logTransaction(
-          interaction.user.id,
-          price,
-          "minus",
-          `Shop: ${amount} XP`,
-        );
-        addXP(interaction.user.id, amount, client);
-        return interaction.reply({
-          content: `Kauf erfolgreich: **${formatNumber(amount)} XP** für **${formatNumber(price)} Kekse**.`,
+        return respond({
+          content: "Dieses Item existiert nicht!",
           flags: MessageFlags.Ephemeral,
         });
       }
@@ -5030,28 +4801,97 @@ export function initAuditLogs(client) {
     );
   });
 }
-export async function clear(client) {
-  function sendKekseLog(action, user, details) {
-    return sendActionLog(user, "Moderation System", action, details);
+async function clearMessages(channel, options) {
+  const amount = Math.min(Math.max(options.amount || 100, 1), 500);
+  const userIds = options.userIds || [];
+  const maxAge = options.maxAge || 0;
+  const started = Date.now();
+  const collected = [];
+  let lastId = null;
+  for (let page = 0; page < 20 && collected.length < amount; page++) {
+    const fetched = await channel.messages.fetch({
+      limit: 100,
+      before: lastId || undefined,
+    });
+    if (!fetched.size) break;
+    for (const message of fetched.values()) {
+      if (userIds.length && !userIds.includes(message.author.id)) continue;
+      if (maxAge && Date.now() - message.createdTimestamp > maxAge) continue;
+      collected.push(message);
+      if (collected.length >= amount) break;
+    }
+    lastId = fetched.last().id;
+    if (fetched.size < 100) break;
+    if (maxAge && Date.now() - fetched.last().createdTimestamp > maxAge) break;
   }
-  client.on("messageCreate", async (message) => {
+  const limit = Date.now() - 14 * 86400000;
+  const young = collected.filter(function (message) {
+    return message.createdTimestamp > limit;
+  });
+  const old = collected.filter(function (message) {
+    return message.createdTimestamp <= limit;
+  });
+  let deleted = 0;
+  for (let i = 0; i < young.length; i += 100) {
+    const result = await channel
+      .bulkDelete(young.slice(i, i + 100), true)
+      .catch(returnNull);
+    deleted += result ? result.size : 0;
+  }
+  if (old.length) {
+    deleteOldMessages(old, channel.id).catch(function (error) {
+      console.error("Hintergrund-Löschung fehlgeschlagen:", error);
+    });
+  }
+  return {
+    found: collected.length,
+    deleted,
+    queued: old.length,
+    seconds: ((Date.now() - started) / 1000).toFixed(2),
+  };
+}
+function formatClearReport(result, channelId) {
+  let text = `**Abschlussbericht:**\n- Gelöscht: **${result.deleted}**\n- Dauer: **${result.seconds}s**\n- Kanal: <#${channelId}>`;
+  if (result.queued) {
+    text += `\n- ${result.queued} Nachrichten älter als 14 Tage werden im Hintergrund einzeln gelöscht.`;
+  }
+  return text;
+}
+function sendClearLog(user, channelId, result, userIds, timeframe) {
+  const userList = userIds.length
+    ? userIds
+        .map(function (id) {
+          return `<@${id}>`;
+        })
+        .join(", ")
+    : "Alle User";
+  return sendActionLog(
+    user,
+    "Moderation System",
+    "Nachrichten gelöscht (Clear)",
+    `**Kanal:** <#${channelId}>\n**Anzahl:** ${result.deleted}\n**Filter (User):** ${userList}\n**Zeitrahmen:** ${timeframe || "Keiner"}\n**Dauer:** ${result.seconds}s`,
+  );
+}
+export async function clear(client) {
+  client.on("messageCreate", async function (message) {
     if (!message.content.startsWith("!clear") || message.author.bot) return;
     if (!message.member.roles.cache.has(config.roles.team)) {
       await message.delete().catch(noop);
       const warnMsg = await message.channel.send("Keine Berechtigung!");
-      return setTimeout(() => warnMsg.delete().catch(noop), 5000);
+      return setTimeout(function () {
+        warnMsg.delete().catch(noop);
+      }, 5000);
     }
     const args = message.content.split(/\s+/).slice(1);
     await message.delete().catch(noop);
-    const startTime = Date.now();
-    let targetChannel = message.channel;
-    let userIds = [];
+    let channel = message.channel;
+    const userIds = [];
     let amount = 100;
     let timeframe = null;
     if (/^\d{17,19}$/.test(args[0])) {
-      const foundChannel = message.guild.channels.cache.get(args[0]);
-      if (foundChannel?.isTextBased()) {
-        targetChannel = foundChannel;
+      const found = message.guild.channels.cache.get(args[0]);
+      if (found && found.isTextBased()) {
+        channel = found;
         args.shift();
       }
     }
@@ -5059,98 +4899,43 @@ export async function clear(client) {
       userIds.push(args.shift());
     }
     if (args.length) {
-      if (/^\d+$/.test(args[0])) amount = Math.min(parseInt(args.shift()), 500);
+      if (/^\d+$/.test(args[0])) amount = parseInt(args.shift(), 10);
       else timeframe = args.shift();
     }
-    const statusMsg = await message.channel.send(" Suche Nachrichten...");
-    let messagesToDelete = [];
-    let lastId = null;
-    let deletedCount = 0;
-    try {
-      while (messagesToDelete.length < amount) {
-        const fetched = await targetChannel.messages.fetch({
-          limit: 100,
-          before: lastId || undefined,
-        });
-        if (!fetched || fetched.size === 0) break;
-        for (const msg of fetched.values()) {
-          if (userIds.length > 0 && !userIds.includes(msg.author.id)) continue;
-          if (timeframe) {
-            const ms = parseDuration(timeframe);
-            if (Date.now() - msg.createdTimestamp > ms) continue;
-          }
-          messagesToDelete.push(msg);
-          if (messagesToDelete.length >= amount) break;
-        }
-        const lastMsg = fetched.last();
-        if (!lastMsg) break;
-        lastId = lastMsg.id;
-        if (fetched.size < 100) break;
-      }
-      if (messagesToDelete.length === 0) {
-        return statusMsg
-          .edit("Keine Nachrichten gefunden, die den Kriterien entsprechen.")
-          .then((m) => setTimeout(() => m.delete().catch(noop), 5000));
-      }
-      const fourteenDaysAgo = Date.now() - 14 * 24 * 60 * 60 * 1000;
-      const youngMsgs = messagesToDelete.filter(
-        (m) => m.createdTimestamp > fourteenDaysAgo,
-      );
-      const oldMsgs = messagesToDelete.filter(
-        (m) => m.createdTimestamp <= fourteenDaysAgo,
-      );
-      if (youngMsgs.length > 0) {
-        await statusMsg.edit(
-          ` Bulk-Löschung von ${youngMsgs.length} Nachrichten...`,
-        );
-        const deletedBulk = await targetChannel
-          .bulkDelete(youngMsgs, true)
-          .catch(() => new Map());
-        deletedCount += deletedBulk.size;
-      }
-      if (oldMsgs.length > 0) {
-        for (let i = 0; i < oldMsgs.length; i++) {
-          await oldMsgs[i].delete().catch(noop);
-          deletedCount++;
-          if (deletedCount % 5 === 0)
-            await statusMsg
-              .edit(
-                ` Lösche alte Nachrichten: **${deletedCount}/${messagesToDelete.length}**...`,
-              )
-              .catch(noop);
-          await new Promise((r) => setTimeout(r, 1200));
-        }
-      }
-    } catch (clearError) {
-      console.log(`[Clear] Fehler bei der Ausführung: ${clearError.message}`);
-      if (statusMsg)
-        await statusMsg
-          .edit("an error occurred while deleting messages")
-          .catch(noop);
-      return;
+    const maxAge = timeframe ? parseDuration(timeframe) : 0;
+    const status = await message.channel.send(
+      timeframe && !maxAge
+        ? "Ungültiger Zeitrahmen (z. B. 2h, 1d)."
+        : "Suche Nachrichten...",
+    );
+    function removeStatus(delay) {
+      setTimeout(function () {
+        status.delete().catch(noop);
+      }, delay);
     }
-    const duration = ((Date.now() - startTime) / 1000).toFixed(2);
-    await statusMsg.delete().catch(noop);
-    const finishMsg = await message.channel.send(
-      `**Abschlussbericht:**\n- Gelöscht: **${deletedCount}**\n- Dauer: **${duration}s**\n- Kanal: <#${targetChannel.id}>`,
-    );
+    if (timeframe && !maxAge) return removeStatus(5000);
+    let result;
+    try {
+      result = await clearMessages(channel, { amount, userIds, maxAge });
+    } catch (error) {
+      console.log(`[Clear] Fehler bei der Ausführung: ${error.message}`);
+      await status
+        .edit("Beim Löschen der Nachrichten ist ein Fehler aufgetreten.")
+        .catch(noop);
+      return removeStatus(5000);
+    }
+    if (!result.found) {
+      await status
+        .edit("Keine Nachrichten gefunden, die den Kriterien entsprechen.")
+        .catch(noop);
+      return removeStatus(5000);
+    }
+    await status.edit(formatClearReport(result, channel.id)).catch(noop);
     console.log(
-      `Clear: ${deletedCount} Nachrichten, Dauer: ${duration}s, Kanal: <#${targetChannel.id}>`,
+      `Clear: ${result.deleted} Nachrichten, Dauer: ${result.seconds}s, Kanal: <#${channel.id}>`,
     );
-    const userList =
-      userIds.length > 0
-        ? userIds.map((id) => `<@${id}>`).join(", ")
-        : "Alle User";
-    await sendKekseLog(
-      "Nachrichten gelöscht (Clear)",
-      message.author,
-      `**Kanal:** <#${targetChannel.id}>\n` +
-        `**Anzahl:** ${deletedCount}\n` +
-        `**Filter (User):** ${userList}\n` +
-        `**Zeitrahmen:** ${timeframe || "Keiner"}\n` +
-        `**Dauer:** ${duration}s`,
-    );
-    setTimeout(() => finishMsg.delete().catch(noop), 15000);
+    await sendClearLog(message.author, channel.id, result, userIds, timeframe);
+    removeStatus(15000);
   });
 }
 function denyReply(msg, text) {
@@ -5444,23 +5229,10 @@ export function initVerification(client) {
     if (msg.content === "!setup_verify") {
       if (!msg.member.roles.cache.has(config.roles.team))
         return msg.reply("Du bist nicht berechtigt System Befehle zu nutzen.");
-      const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId("verify_user")
-          .setLabel("Verifizieren")
-          .setStyle(ButtonStyle.Success),
-      );
       const channel = client.channels.cache.get(config.channels.verify);
       if (channel) {
-        const imageUrl = new AttachmentBuilder("./verify.png");
+        await postVerifyPanel(channel);
         console.log(`Send: [Verify]`);
-        await channel.send({
-          content:
-            `**Herzlich willkommen!** Klicke auf den Button unten, um Zugriff auf die Channels des Servers zu erhalten.\n` +
-            `-# Um Bot-Accounts von diesem Server fernzuhalten, wurde dieser Zwischenschritt implementiert. Beim Klicken wird eine Rolle entfernt, die das Einsehen der Channels blockiert. Mit der Verifikation bestätigst du zeitgleich, dass du dich an die geltenden Regeln hältst. Die Regeln können jederzeit im <#1423413348065611949> eingesehen werden. Beachte, dass diese jederzeit geändert werden können. Dies wird im Normalfall im <#1464993818968588379> angekündigt.`,
-          files: [imageUrl],
-          components: [row],
-        });
         await sendKekseLog(
           "Verification Setup",
           msg.author,
@@ -6526,35 +6298,7 @@ export function registerMessageCommands(client) {
     if (msg.content.startsWith("!setup_dashboardInfo")) {
       if (msg.author.id !== config.users.sysadmin)
         return msg.reply("Du bist nicht berechtigt System Befehle zu nutzen.");
-      const infoEmbed = new EmbedBuilder()
-        .setColor(EMBED_COLOR)
-        .setTitle(`Dashboard Login`)
-        .setDescription(`So meldest du dich im Dashboard an:`)
-        .addFields(
-          {
-            name: `Schritt 1`,
-            value: `Lass dir deine Zugangsdaten von einem Administrator geben.`,
-          },
-          {
-            name: `Schritt 2`,
-            value: `Öffne das [Dashboard](https://kekse-bot.de)`,
-          },
-          {
-            name: `Schritt 3`,
-            value: `Melde dich mit deinen Zugangsdaten an.`,
-          },
-          {
-            name: `Schritt 4`,
-            value: `Setze dein eigenes Passwort.`,
-          },
-          {
-            name: `Schritt 5`,
-            value:
-              "Nutze `/dashboard-verify` und gebe den erhaltenen Verifizierungs-Code ein.",
-          },
-        )
-        .setFooter({ text: `Kekse Bot Dashboard` });
-      await msg.channel.send({ embeds: [infoEmbed] });
+      await postDashboardInfoPanel(msg.channel);
     }
     if (
       !msg.member.roles.cache.has(config.roles.team) &&
@@ -8210,31 +7954,9 @@ export async function initTickets(client) {
     if (!msg.content.startsWith("!") || msg.author.bot) return;
     const args = msg.content.slice(1).split(/\s+/);
     const cmd = args.shift().toLowerCase();
-    if (
-      cmd === "ticket_panel" &&
-      msg.member.roles.cache.has(config.roles.team)
-    ) {
-      const embed = new EmbedBuilder()
-        .setTitle("Willkommen im Support")
-        .setDescription(
-          `Wähle eins der Themen um ein Ticket zu erstellen. Ein Team-Mitglied wird sich schnellstmöglich um dein Anliegen kümmern.\n\n⚙️ **Support** → Allgemeine Support-Anliegen\n🎉 **Abholung** → Abholung von Giveaways und Events\n✉️ **Bewerbung** → Clan-Bewerbungen`,
-        )
-        .setColor(EMBED_COLOR);
-      const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId("t_Support")
-          .setLabel("⚙️ Support")
-          .setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder()
-          .setCustomId("t_Abholung")
-          .setLabel("🎉 Abholung")
-          .setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder()
-          .setCustomId("t_Bewerbung")
-          .setLabel("✉️ Bewerbung")
-          .setStyle(ButtonStyle.Secondary),
-      );
-      await msg.channel.send({ embeds: [embed], components: [row] });
+    if (cmd === "ticket_panel" && msg.member.roles.cache.has(config.roles.team)) {
+      await postTicketPanel(msg.channel);
+      console.log(`<@${msg.author.id}> hat ein neues Ticket-Panel erstellt`);
       await msg.delete().catch(noop);
     }
     if (cmd === "close") {
@@ -8375,9 +8097,6 @@ const ROLES_TIERS = [
   { id: config.roles.rank.smaragt, needed: 50000, name: "Smaragd" },
   { id: config.roles.rank.obsidian, needed: 100000, name: "Obsidian" },
 ];
-const RANK_TIERS = ROLES_TIERS.slice().sort(function (a, b) {
-  return a.needed - b.needed;
-});
 const invitesTracker = new Map();
 export async function addXP(userId, xpAmount, client) {
   if (xpAmount <= 0) return;
@@ -10850,17 +10569,19 @@ async function consoleClear(c) {
     throw new Error("Nutzung: clear <kanal> [anzahl] [user ...] [zeit]");
   }
   const channel = resolveConsoleChannel(c.guild, c.tokens[1].text);
+  if (channel.id === config.channels.logs && c.actor.level !== "super") {
+    throw new Error("Der Log-Kanal kann nur von Admin* geleert werden.");
+  }
   if (!channel.messages) {
     throw new Error("In diesem Kanal können keine Nachrichten gelöscht werden.");
   }
-  const started = Date.now();
   let amount = 100;
   let maxAge = 0;
   let timeframe = null;
   const userIds = [];
   for (const token of c.tokens.slice(2)) {
     if (/^\d{1,3}$/.test(token.text)) {
-      amount = Math.min(Math.max(parseInt(token.text, 10), 1), 500);
+      amount = parseInt(token.text, 10);
     } else if (/^\d+[smhd]$/.test(token.text)) {
       timeframe = token.text;
       maxAge = parseDuration(token.text);
@@ -10868,66 +10589,19 @@ async function consoleClear(c) {
       userIds.push(resolveConsoleUser(c.guild, token.text));
     }
   }
-  const collected = [];
-  let lastId = null;
-  for (let page = 0; page < 20 && collected.length < amount; page++) {
-    const fetched = await channel.messages.fetch({
-      limit: 100,
-      before: lastId || undefined,
-    });
-    if (!fetched.size) break;
-    for (const message of fetched.values()) {
-      if (userIds.length && !userIds.includes(message.author.id)) continue;
-      if (maxAge && Date.now() - message.createdTimestamp > maxAge) continue;
-      collected.push(message);
-      if (collected.length >= amount) break;
-    }
-    lastId = fetched.last().id;
-    if (fetched.size < 100) break;
-    if (maxAge && Date.now() - fetched.last().createdTimestamp > maxAge) break;
-  }
-  if (!collected.length) {
+  const result = await clearMessages(channel, { amount, userIds, maxAge });
+  if (!result.found) {
     return ["Keine Nachrichten gefunden, die den Kriterien entsprechen."];
   }
-  const limit = Date.now() - 14 * 86400000;
-  const young = collected.filter(function (message) {
-    return message.createdTimestamp > limit;
-  });
-  const old = collected.filter(function (message) {
-    return message.createdTimestamp <= limit;
-  });
-  let deleted = 0;
-  for (let i = 0; i < young.length; i += 100) {
-    const result = await channel
-      .bulkDelete(young.slice(i, i + 100), true)
-      .catch(returnNull);
-    deleted += result ? result.size : 0;
-  }
-  const seconds = ((Date.now() - started) / 1000).toFixed(2);
   console.log(
-    `Clear: ${deleted} Nachrichten, Dauer: ${seconds}s, Kanal: <#${channel.id}>`,
+    `Clear: ${result.deleted} Nachrichten, Dauer: ${result.seconds}s, Kanal: <#${channel.id}>`,
   );
-  const userList = userIds.length
-    ? userIds
-        .map(function (id) {
-          return `<@${id}>`;
-        })
-        .join(", ")
-    : "Alle User";
-  await sendActionLog(
-    c.logUser,
-    "Moderation System",
-    "Nachrichten gelöscht (Clear)",
-    `**Kanal:** <#${channel.id}>\n**Anzahl:** ${deleted}\n**Filter (User):** ${userList}\n**Zeitrahmen:** ${timeframe || "Keiner"}\n**Dauer:** ${seconds}s`,
-  );
-  const lines = [`${deleted} Nachrichten gelöscht.`];
-  if (old.length) {
+  await sendClearLog(c.logUser, channel.id, result, userIds, timeframe);
+  const lines = [`${result.deleted} Nachrichten gelöscht.`];
+  if (result.queued) {
     lines.push(
-      `${old.length} Nachrichten älter als 14 Tage werden im Hintergrund einzeln gelöscht.`,
+      `${result.queued} Nachrichten älter als 14 Tage werden im Hintergrund einzeln gelöscht.`,
     );
-    deleteOldMessages(old, channel.id).catch(function (error) {
-      console.error("Hintergrund-Löschung fehlgeschlagen:", error);
-    });
   }
   return lines;
 }
@@ -13013,7 +12687,7 @@ async function handleSlashCommand(interaction) {
         flags: [MessageFlags.Ephemeral],
       });
     }
-    const amount = Math.min(options.getInteger("anzahl") || 100, 500);
+    const amount = options.getInteger("anzahl") || 100;
     const targetChannel = options.getChannel("kanal") || currentChannel;
     const targetUser = options.getUser("nutzer");
     const timeframe = options.getString("zeitrahmen");
@@ -13023,96 +12697,36 @@ async function handleSlashCommand(interaction) {
         flags: [MessageFlags.Ephemeral],
       });
     }
+    const maxAge = timeframe ? parseDuration(timeframe) : 0;
+    if (timeframe && !maxAge) {
+      return interaction.reply({
+        content: "Ungültiger Zeitrahmen (z. B. 2h, 1d).",
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+    const userIds = targetUser ? [targetUser.id] : [];
     await interaction.deferReply({ flags: [MessageFlags.Ephemeral] });
-    const startTime = Date.now();
-    let messagesToDelete = [];
-    let lastId = null;
-    let deletedCount = 0;
+    let result;
     try {
-      while (messagesToDelete.length < amount) {
-        const fetched = await targetChannel.messages.fetch({
-          limit: 100,
-          before: lastId || undefined,
-        });
-        if (!fetched || fetched.size === 0) break;
-        for (const msg of fetched.values()) {
-          if (targetUser && msg.author.id !== targetUser.id) continue;
-          if (timeframe) {
-            const ms = parseDuration(timeframe);
-            if (Date.now() - msg.createdTimestamp > ms) continue;
-          }
-          messagesToDelete.push(msg);
-          if (messagesToDelete.length >= amount) break;
-        }
-        const lastMsg = fetched.last();
-        if (!lastMsg) break;
-        lastId = lastMsg.id;
-        if (fetched.size < 100) break;
-      }
-      if (messagesToDelete.length === 0) {
-        return interaction.editReply({
-          content: "Keine Nachrichten gefunden, die den Kriterien entsprechen.",
-        });
-      }
-      const fourteenDaysAgo = Date.now() - 14 * 24 * 60 * 60 * 1000;
-      const youngMsgs = messagesToDelete.filter(
-        (m) => m.createdTimestamp > fourteenDaysAgo,
-      );
-      const oldMsgs = messagesToDelete.filter(
-        (m) => m.createdTimestamp <= fourteenDaysAgo,
-      );
-      if (youngMsgs.length > 0) {
-        await interaction.editReply({
-          content: ` Bulk-Löschung von ${youngMsgs.length} Nachrichten...`,
-        });
-        const deletedBulk = await targetChannel
-          .bulkDelete(youngMsgs, true)
-          .catch(() => new Map());
-        deletedCount += deletedBulk.size;
-      }
-      if (oldMsgs.length > 0) {
-        for (let i = 0; i < oldMsgs.length; i++) {
-          await oldMsgs[i].delete().catch(noop);
-          deletedCount++;
-          if (deletedCount % 5 === 0) {
-            await interaction
-              .editReply({
-                content: ` Lösche alte Nachrichten: **${deletedCount}/${messagesToDelete.length}**...`,
-              })
-              .catch(noop);
-          }
-          await new Promise((r) => setTimeout(r, 1200));
-        }
-      }
+      result = await clearMessages(targetChannel, { amount, userIds, maxAge });
     } catch (clearError) {
       console.log(`Fehler bei der Ausführung: ${clearError.message}`);
       return interaction.editReply({
         content: "Ein interner Fehler ist beim Löschen aufgetreten.",
       });
     }
-    const duration = ((Date.now() - startTime) / 1000).toFixed(2);
+    if (!result.found) {
+      return interaction.editReply({
+        content: "Keine Nachrichten gefunden, die den Kriterien entsprechen.",
+      });
+    }
     await interaction.editReply({
-      content: `**Abschlussbericht:**\n- Gelöscht: **${deletedCount}**\n- Dauer: **${duration}s**\n- Kanal: <#${targetChannel.id}>`,
+      content: formatClearReport(result, targetChannel.id),
     });
     console.log(
-      `<@${user.id}> hat die "clear"-Funktion genutzt: ${deletedCount} innerhalb von ${duration}s in ${targetChannel} gelöscht`,
+      `<@${user.id}> hat die "clear"-Funktion genutzt: ${result.deleted} innerhalb von ${result.seconds}s in ${targetChannel} gelöscht`,
     );
-    const logChannel = client.channels.cache.get(config.channels.logs);
-    if (logChannel) {
-      const userList = targetUser ? `<@${targetUser.id}>` : "Alle User";
-      const logEmbed = new EmbedBuilder()
-        .setColor(EMBED_COLOR)
-        .setAuthor({
-          name: user.username,
-          iconURL: user.displayAvatarURL({ size: 512 }),
-        })
-        .setDescription(
-          `**Aktion:** \`Clear\`\n\n**Kanal:** <#${targetChannel.id}>\n**Anzahl:** ${deletedCount}\n**Filter (User):** ${userList}\n**Zeitrahmen:** ${timeframe || "Keiner"}\n**Dauer:** ${duration}s`,
-        )
-        .setFooter({ text: "Kekse Bot | Moderation System" })
-        .setTimestamp();
-      await logChannel.send({ embeds: [logEmbed] }).catch(noop);
-    }
+    await sendClearLog(user, targetChannel.id, result, userIds, timeframe);
   }
   if (commandName === "giveaway") {
     if (!member.roles.cache.has(config.roles.team)) {
@@ -13224,40 +12838,6 @@ async function handleSlashCommand(interaction) {
     console.log(
       `<@${user.id}> hat ein Ticket in die Admin-Kategorie verschoben`,
     );
-  }
-  if (commandName === "ticket-panel") {
-    if (!member.roles.cache.has(config.roles.admin)) {
-      return interaction.reply({
-        content: "❌ Keine Berechtigung.",
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
-    await interaction.reply({
-      content: "⏳ Sende Ticket-Panel...",
-      flags: [MessageFlags.Ephemeral],
-    });
-    const panelEmbed = new EmbedBuilder()
-      .setTitle("Willkommen im Support")
-      .setDescription(
-        `Wähle eins der Themen um ein Ticket zu erstellen. Ein Team-Mitglied wird sich schnellstmöglich um dein Anliegen kümmern.\n\n⚙️ **Support** → Allgemeine Support-Anliegen\n🎉 **Abholung** → Abholung von Giveaways und Events\n✉️ **Bewerbung** → Clan-Bewerbungen`,
-      )
-      .setColor(EMBED_COLOR);
-    const panelRow = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId("t_Support")
-        .setLabel("⚙️ Support")
-        .setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder()
-        .setCustomId("t_Abholung")
-        .setLabel("🎉 Abholung")
-        .setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder()
-        .setCustomId("t_Bewerbung")
-        .setLabel("✉️ Bewerbung")
-        .setStyle(ButtonStyle.Secondary),
-    );
-    await currentChannel.send({ embeds: [panelEmbed], components: [panelRow] });
-    console.log(`<@${user.id}> hat ein neues Ticket-Panel erstellt`);
   }
   if (commandName === "block") {
     if (!member.roles.cache.has(config.roles.team)) {
@@ -13593,44 +13173,6 @@ async function handleSlashCommand(interaction) {
       flags: [MessageFlags.Ephemeral],
     });
     console.log(`<@${user.id}> hat die Zahl im Counting auf ${newNum} gesetzt`);
-  }
-  if (commandName === "daily-setup") {
-    if (user.id !== config.users.sysadmin) {
-      return interaction.reply({
-        content: "Du hast keine Berechtigung diesen Befehl zu nutzen.",
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
-    const setupId = options.getString("id");
-    const description =
-      options.getString("beschreibung") ||
-      "Hole dir hier deine täglichen Kekse ab!";
-    await setEcoData(`setup_${setupId}`, {
-      description: description,
-      exists: true,
-    });
-    const embed = new EmbedBuilder()
-      .setTitle(":cookie: Tägliche Kekse")
-      .setDescription(
-        `${description}\n\nKlicke auf den Button, um deine täglichen Kekse abzuholen. Du kannst diese auch mit \`!daily\` abholen.`,
-      )
-      .setColor(EMBED_COLOR);
-    const row = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId(`daily_claim_${setupId}`)
-        .setLabel("Kekse abholen")
-        .setStyle(ButtonStyle.Success)
-        .setEmoji("🍪"),
-    );
-    await currentChannel.send({ embeds: [embed], components: [row] });
-    console.log(
-      `[Economy] Neues Daily Setup erstellt. (daily_claim_${setupId})`,
-    );
-    await interaction.reply({
-      content: ":white_check_box: Daily Setup erfolgreich platziert.",
-      flags: [MessageFlags.Ephemeral],
-    });
-    console.log(`<@${user.id}> hat ein neues Daily-Setup erstellt`);
   }
   if (commandName === "casino") {
     if (channelId !== config.channels.casino) {
