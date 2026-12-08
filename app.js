@@ -9595,7 +9595,7 @@ function createHelpCollector(messageTarget, userId, userUsername) {
     if (interaction.user.id !== userId) {
       return interaction.reply({
         content:
-          "Du hast diesen Befehl nicht gerufen! Benutze selbst `!help` oder `/help`.",
+          "Das gehört dir nicht! Nutze selbst `!help` oder `/help`.",
         flags: [MessageFlags.Ephemeral],
       });
     }
