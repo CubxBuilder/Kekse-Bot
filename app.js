@@ -451,6 +451,8 @@ async function logTransaction(userId, amount, type, description) {
       },
       { upsert: true },
     );
+    let p = (type == "plus") ? "+" : "-";
+    console.log(`<@${userId}> ${p}${amount}Kekse | ${description}`);
   } catch (err) {
     console.error(err);
   }
