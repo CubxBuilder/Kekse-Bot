@@ -457,6 +457,40 @@ async function logTransaction(userId, amount, type, description) {
     console.error(err);
   }
 }
+export async function addBalance(userId, amount, description = "Gutschrift") {
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error("Ungültiger Betrag");
+  }
+
+  const data = await getEcoData(userId);
+
+  data.balance = (data.balance || 0) + amount;
+
+  await setEcoData(userId, data);
+  await logTransaction(userId, amount, "plus", description);
+
+  return data.balance;
+}
+
+export async function removeBalance(userId, amount, description = "Abbuchung") {
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error("Ungültiger Betrag");
+  }
+
+  const data = await getEcoData(userId);
+  const balance = data.balance || 0;
+
+  if (balance < amount) {
+    throw new Error("Nicht genügend Kekse");
+  }
+
+  data.balance = balance - amount;
+
+  await setEcoData(userId, data);
+  await logTransaction(userId, amount, "minus", description);
+
+  return data.balance;
+}
 import { dbGet, dbSet, dbDelete, dbConnection } from "./database.js";
 function createDataAccess(namespace, createFallback) {
   return {
@@ -936,36 +970,46 @@ function getDailyStatus(data) {
 }
 async function claimDaily(member) {
   const userId = member.id;
+
   if (!member.roles.cache.has(config.roles.economy)) {
     return {
       ok: false,
       text: ACCOUNT_REQUIRED_TEXT,
     };
   }
+
   const data = (await getEcoData(userId)) || {};
+
   if (data.blocked) return { ok: false, text: ACCOUNT_BLOCKED_TEXT };
+
   const status = getDailyStatus(data);
+
   if (status.claimedToday) {
     return {
       ok: false,
       text: "Du hast deine täglichen Kekse bereits abgeholt! Versuche es nach 00:00 Uhr (de_DE) erneut.",
     };
   }
+
   const broken =
     status.streak === 0 && Number(data.daily && data.daily.streak) > 1;
+
   const streak = status.streak + 1;
   const base = getDailyAmount(streak);
   const multiplier = getDailyMultiplier(member);
   const amount = base * multiplier;
-  data.balance = (data.balance || 0) + amount;
+
   data.daily = {
     streak,
     last: status.today,
     best: Math.max(status.best, streak),
   };
+
   await setEcoData(userId, data);
-  await logTransaction(userId, amount, "plus", `Daily (Streak ${streak})`);
+  await addBalance(userId, amount, `Daily (Streak ${streak})`);
+
   let gotRole = false;
+
   if (
     streak >= DAILY_ROLE_STREAK &&
     !member.roles.cache.has(config.roles.daily)
@@ -974,22 +1018,28 @@ async function claimDaily(member) {
       .add(config.roles.daily)
       .then(returnTrue, returnFalse);
   }
+
   console.log(
     `<@${userId}> hat seine täglichen Kekse abgeholt (${formatNumber(amount)} Kekse, Streak ${streak}).`,
   );
+
   const bonus = base - DAILY_BASE;
   let calculation = `${DAILY_BASE} Basis`;
+
   if (bonus > 0) calculation += ` + ${formatNumber(bonus)} Streak-Bonus`;
   if (multiplier > 1) calculation = `(${calculation}) x${multiplier}`;
+
   const lines = [
     `Dir wurden **${formatNumber(amount)} Kekse** auf dein Bankkonto gutgeschrieben.`,
     `Streak: **${dayLabel(streak)}**`,
   ];
+
   if (gotRole) {
     lines.push(
       `Du hast die Rolle <@&${config.roles.daily}> erhalten. (500 Tage Streak)`,
     );
   }
+
   return { ok: true, text: lines.join("\n") };
 }
 function buildStreakEmbed(member, data) {
@@ -1301,6 +1351,7 @@ async function buildInventoryView(member) {
 async function handleShopItem(interaction, itemType, confirmed) {
   const item = SHOP_CATALOG[itemType];
   const userId = interaction.user.id;
+
   function respond(payload) {
     if (!confirmed) {
       return interaction.reply({
@@ -1308,18 +1359,26 @@ async function handleShopItem(interaction, itemType, confirmed) {
         flags: MessageFlags.Ephemeral,
       });
     }
+
     return interaction.update({ embeds: [], components: [], ...payload });
   }
+
   try {
     const data = (await getEcoData(userId)) || {};
-    if (data.blocked) return respond({ content: ACCOUNT_BLOCKED_TEXT });
+
+    if (data.blocked) {
+      return respond({ content: ACCOUNT_BLOCKED_TEXT });
+    }
+
     const balance = data.balance || 0;
     const price = getItemPrice(item.price, balance);
+
     if (balance < price) {
       return respond({
         content: `Du hast nicht genug Kekse für diesen Kauf! 1x **${item.name}** kostet **${formatNumber(price)} Kekse** (Du hast: ${formatNumber(balance)}).`,
       });
     }
+
     if (!confirmed) {
       const embed = new EmbedBuilder()
         .setColor(EMBED_COLOR)
@@ -1327,6 +1386,7 @@ async function handleShopItem(interaction, itemType, confirmed) {
         .setDescription(
           `Item: **${item.name}**\n${item.info}\nPreis: **${formatNumber(price)} Kekse**\nDein Kontostand: ${formatNumber(balance)} Kekse\nNach dem Kauf: ${formatNumber(balance - price)} Kekse\n\nDas Item landet in deinem \`!inventory\``,
         );
+
       const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId(`shop_confirm_${itemType}`)
@@ -1337,37 +1397,52 @@ async function handleShopItem(interaction, itemType, confirmed) {
           .setLabel("Abbrechen")
           .setStyle(ButtonStyle.Secondary),
       );
+
       console.log(
         `Reply ${interaction.user.username}: Kaufbestätigung für ${item.name} (${formatNumber(price)} Kekse). [Button]`,
       );
+
       return interaction.reply({
         embeds: [embed],
         components: [row],
         flags: MessageFlags.Ephemeral,
       });
     }
+
+    const newBalance = await removeBalance(
+      userId,
+      price,
+      `Shop: ${item.name}`,
+    );
+
     await updateInventory(userId, function (inv) {
       inv.items[itemType] += 1;
     });
-    data.balance = balance - price;
-    if (!data.userId) data.userId = userId;
-    if (!data.username) data.username = interaction.user.username;
-    await setEcoData(userId, data);
-    await logTransaction(userId, price, "minus", `Shop: ${item.name}`);
+
     console.log(`<@${userId}> hat ${item.name} im Shop erworben.`);
+
     console.log(
       `Reply ${interaction.user.username}: Kauf erfolgreich: ${item.name} liegt im Inventar.`,
     );
+
     await respond({
       content: `Kauf erfolgreich: **${item.name}** liegt jetzt in deinem Inventar. Löse es in \`!inventory\` ein.`,
     });
-    await sendPurchaseReceipt(interaction.user, item.name, price, data.balance);
+
+    await sendPurchaseReceipt(
+      interaction.user,
+      item.name,
+      price,
+      newBalance,
+    );
   } catch (error) {
     console.error("Fehler beim Shop-Kauf:", error);
+
     const payload = {
       content: "Es gab einen Fehler beim Verarbeiten deines Kaufs!",
       flags: MessageFlags.Ephemeral,
     };
+
     return interaction.replied || interaction.deferred
       ? interaction.followUp(payload)
       : interaction.reply(payload);
@@ -3519,237 +3594,306 @@ export async function initEconomySystem(client) {
           flags: [MessageFlags.Ephemeral],
         });
       }
-      if (subCommand === "pay") {
-        let targetArg = args[2];
-        let amountArg = args[3];
-        const targetUserId = (targetArg || "").replace(/[<@!>]/g, "");
-        const amount = parseInt(amountArg);
-        const userData = await getEcoData(msg.author.id);
-        if (!/^\d{17,20}$/.test(targetUserId) || isNaN(amount) || amount <= 0) {
-          console.log(
-            `Reply ${msg.author.username}: Nutzung: "!bank pay @User <Betrag>"`,
-          );
-          return msg.reply({ content: "Nutzung: `!bank pay @User <Betrag>`" });
-        }
-        if (userData.blocked) {
-          return denyReply(msg, ACCOUNT_BLOCKED_TEXT);
-        }
-        if (targetUserId === msg.author.id) {
-          console.log(
-            `Reply ${msg.author.username}: Du kannst dir selbst keine Kekse überweisen.`,
-          );
-          return msg.reply({
-            content: "Du kannst dir selbst keine Kekse überweisen.",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        if (amount > (userData.balance || 0)) {
-          console.log(
-            `Reply ${msg.author.username}: Du hast nicht genug Kekse.`,
-          );
-          return msg.reply({
-            content: "Du hast nicht genug Kekse.",
-          });
-        }
-        const targetData = await getEcoData(targetUserId);
-        if (!targetData || !targetData.username || targetData.blocked) {
-          console.log(
-            `Reply ${msg.author.username}: Der Zielnutzer hat kein aktives Konto oder ist gesperrt.`,
-          );
-          return msg.reply({
-            content: "Der Zielnutzer hat kein aktives Konto oder ist gesperrt.",
-          });
-        }
-        userData.balance -= amount;
-        targetData.balance = (targetData.balance || 0) + amount;
-        await logTransaction(
-          msg.author.id,
-          amount,
-          "minus",
-          `Pay an ${targetData.username}`,
+if (subCommand === "pay") {
+  let targetArg = args[2];
+  let amountArg = args[3];
+  const targetUserId = (targetArg || "").replace(/[<@!>]/g, "");
+  const amount = Number(amountArg);
+  const userData = await getEcoData(msg.author.id);
+
+  if (
+    !/^\d{17,20}$/.test(targetUserId) ||
+    !Number.isSafeInteger(amount) ||
+    amount <= 0
+  ) {
+    console.log(
+      `Reply ${msg.author.username}: Nutzung: "!bank pay @User <Betrag>"`,
+    );
+    return msg.reply({ content: "Nutzung: `!bank pay @User <Betrag>`" });
+  }
+
+  if (userData.blocked) {
+    return denyReply(msg, ACCOUNT_BLOCKED_TEXT);
+  }
+
+  if (targetUserId === msg.author.id) {
+    console.log(
+      `Reply ${msg.author.username}: Du kannst dir selbst keine Kekse überweisen.`,
+    );
+    return msg.reply({
+      content: "Du kannst dir selbst keine Kekse überweisen.",
+      flags: [MessageFlags.Ephemeral],
+    });
+  }
+
+  if (amount > (userData.balance || 0)) {
+    console.log(
+      `Reply ${msg.author.username}: Du hast nicht genug Kekse.`,
+    );
+    return msg.reply({
+      content: "Du hast nicht genug Kekse.",
+    });
+  }
+
+  const targetData = await getEcoData(targetUserId);
+
+  if (!targetData || !targetData.username || targetData.blocked) {
+    console.log(
+      `Reply ${msg.author.username}: Der Zielnutzer hat kein aktives Konto oder ist gesperrt.`,
+    );
+    return msg.reply({
+      content: "Der Zielnutzer hat kein aktives Konto oder ist gesperrt.",
+    });
+  }
+
+  const senderBalance = await removeBalance(
+    msg.author.id,
+    amount,
+    `Pay an ${targetData.username}`,
+  );
+
+  const targetBalance = await addBalance(
+    targetUserId,
+    amount,
+    `Pay von ${userData.username}`,
+  );
+
+  console.log(
+    `Überweisung von <@${msg.author.id}> an <@${targetUserId}> für ${amount} Kekse.`,
+  );
+
+  const payEmbed = new EmbedBuilder()
+    .setTitle("Überweisung erfolgreich")
+    .setDescription(
+      `Du hast **${amount} Kekse** an <@${targetUserId}> überwiesen.`,
+    )
+    .addFields({
+      name: "Neuer Kontostand",
+      value: `${senderBalance} Kekse`,
+    })
+    .setColor(EMBED_COLOR);
+
+  const getEmbed = new EmbedBuilder()
+    .setTitle("Kekse erhalten!")
+    .setDescription(
+      `Du hast **${amount} Kekse** von <@${msg.author.id}> erhalten.`,
+    )
+    .addFields({
+      name: "Neuer Kontostand",
+      value: `${targetBalance} Kekse`,
+    })
+    .setColor(EMBED_COLOR);
+
+  console.log(`Reply ${msg.author.username}: [pay]`);
+
+  await msg.reply({
+    embeds: [payEmbed],
+  });
+
+  try {
+    const targetUser = await msg.client.users.fetch(targetUserId);
+    await targetUser.send({ embeds: [getEmbed] });
+  } catch (error) {
+    console.log(
+      `Konnte keine DM an ${targetUserId} senden: ${error.message}`,
+    );
+  }
+
+  return;
+}
+if (subCommand === "payall") {
+  const amount = Number(args[2]);
+
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    return denyReply(msg, "Nutzung: `!bank payall <Betrag pro Konto>`");
+  }
+
+  if (!hasEcoRole) {
+    return denyReply(msg, ACCOUNT_REQUIRED_TEXT);
+  }
+
+  if (payallBusy.has(msg.author.id)) {
+    return denyReply(msg, "Du hast bereits eine offene Überweisung.");
+  }
+
+  const loadRecipients = async function () {
+    const members = [...msg.guild.members.cache.values()].filter(
+      function (m) {
+        return (
+          !m.user.bot &&
+          m.id !== msg.author.id &&
+          m.roles.cache.has(config.roles.economy)
         );
-        await logTransaction(
-          targetUserId,
-          amount,
-          "plus",
-          `Pay von ${userData.username}`,
-        );
-        await setEcoData(msg.author.id, userData);
-        await setEcoData(targetUserId, targetData);
-        console.log(
-          `Überweisung von <@${msg.author.id}> an <@${targetUserId}> für ${amount} Kekse.`,
-        );
-        const payEmbed = new EmbedBuilder()
-          .setTitle("Überweisung erfolgreich")
-          .setDescription(
-            `Du hast **${amount} Kekse** an <@${targetUserId}> überwiesen.`,
-          )
-          .addFields({
-            name: "Neuer Kontostand",
-            value: `${userData.balance} Kekse`,
-          })
-          .setColor(EMBED_COLOR);
-        const getEmbed = new EmbedBuilder()
-          .setTitle("Kekse erhalten!")
-          .setDescription(
-            `Du hast **${amount} Kekse** von <@${msg.author.id}> erhalten.`,
-          )
-          .addFields({
-            name: "Neuer Kontostand",
-            value: `${targetData.balance} Kekse`,
-          })
-          .setColor(EMBED_COLOR);
-        console.log(`Reply ${msg.author.username}: [pay]`);
-        await msg.reply({
-          embeds: [payEmbed],
-        });
-        try {
-          const targetUser = await msg.client.users.fetch(targetUserId);
-          await targetUser.send({ embeds: [getEmbed] });
-        } catch (error) {
-          console.log(
-            `Konnte keine DM an ${targetUserId} senden: ${error.message}`,
-          );
-        }
-        return;
+      },
+    );
+
+    const loaded = await Promise.all(
+      members.map(async function (m) {
+        return { id: m.id, data: await getEcoData(m.id) };
+      }),
+    );
+
+    return loaded.filter(function (r) {
+      return r.data && r.data.username && !r.data.blocked;
+    });
+  };
+
+  const senderData = await getEcoData(msg.author.id);
+
+  if (senderData.blocked) {
+    return denyReply(msg, ACCOUNT_BLOCKED_TEXT);
+  }
+
+  const preview = await loadRecipients();
+
+  if (!preview.length) {
+    return denyReply(msg, "Es gibt keine anderen aktiven Konten.");
+  }
+
+  const previewTotal = amount * preview.length;
+
+  if (
+    !Number.isSafeInteger(previewTotal) ||
+    previewTotal > (senderData.balance || 0)
+  ) {
+    return denyReply(
+      msg,
+      `Du hast nicht genug Kekse. Für **${preview.length} Konten** brauchst du **${previewTotal} Kekse**.`,
+    );
+  }
+
+  payallBusy.add(msg.author.id);
+
+  const confirmRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("payall_confirm")
+      .setLabel("Bestätigen")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId("payall_cancel")
+      .setLabel("Abbrechen")
+      .setStyle(ButtonStyle.Danger),
+  );
+
+  let confirmMsg;
+
+  try {
+    confirmMsg = await msg.reply({
+      content: `Du überweist **${amount} Kekse** an **${preview.length} Konten**. Insgesamt werden **${previewTotal} Kekse** von deinem Konto abgebucht.`,
+      components: [confirmRow],
+    });
+  } catch (error) {
+    payallBusy.delete(msg.author.id);
+    throw error;
+  }
+
+  const collector = confirmMsg.createMessageComponentCollector({
+    filter: function (i) {
+      return i.user.id === msg.author.id;
+    },
+    componentType: ComponentType.Button,
+    time: 30000,
+    max: 1,
+  });
+
+  collector.on("collect", async function (interaction) {
+    if (interaction.customId === "payall_cancel") {
+      return interaction.update({
+        content: "Abgebrochen.",
+        components: [],
+      });
+    }
+
+    await interaction.update({
+      content: "Überweisung läuft...",
+      components: [],
+    });
+
+    try {
+      const sender = await getEcoData(msg.author.id);
+      const recipients = await loadRecipients();
+      const total = amount * recipients.length;
+
+      if (
+        !recipients.length ||
+        sender.blocked ||
+        !Number.isSafeInteger(total) ||
+        total > (sender.balance || 0)
+      ) {
+        return confirmMsg
+          .edit({ content: "Die Überweisung wurde abgebrochen." })
+          .catch(noop);
       }
-      if (subCommand === "payall") {
-        const amount = parseInt(args[2]);
-        if (isNaN(amount) || amount <= 0) {
-          return denyReply(msg, "Nutzung: `!bank payall <Betrag pro Konto>`");
-        }
-        if (!hasEcoRole) {
-          return denyReply(
-            msg,
-            ACCOUNT_REQUIRED_TEXT,
-          );
-        }
-        if (payallBusy.has(msg.author.id)) {
-          return denyReply(msg, "Du hast bereits eine offene Überweisung.");
-        }
-        const loadRecipients = async function () {
-          const members = [...msg.guild.members.cache.values()].filter(
-            function (m) {
-              return (
-                !m.user.bot &&
-                m.id !== msg.author.id &&
-                m.roles.cache.has(config.roles.economy)
-              );
-            },
-          );
-          const loaded = await Promise.all(
-            members.map(async function (m) {
-              return { id: m.id, data: await getEcoData(m.id) };
-            }),
-          );
-          return loaded.filter(function (r) {
-            return r.data.username && !r.data.blocked;
-          });
-        };
-        const senderData = await getEcoData(msg.author.id);
-        if (senderData.blocked) {
-          return denyReply(msg, ACCOUNT_BLOCKED_TEXT);
-        }
-        const preview = await loadRecipients();
-        if (!preview.length)
-          return denyReply(msg, "Es gibt keine anderen aktiven Konten.");
-        const previewTotal = amount * preview.length;
-        if (previewTotal > (senderData.balance || 0)) {
-          return denyReply(
-            msg,
-            `Du hast nicht genug Kekse. Für **${preview.length} Konten** brauchst du **${previewTotal} Kekse**.`,
-          );
-        }
-        payallBusy.add(msg.author.id);
-        const confirmRow = new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId("payall_confirm")
-            .setLabel("Bestätigen")
-            .setStyle(ButtonStyle.Success),
-          new ButtonBuilder()
-            .setCustomId("payall_cancel")
-            .setLabel("Abbrechen")
-            .setStyle(ButtonStyle.Danger),
-        );
-        const confirmMsg = await msg.reply({
-          content: `Du überweist **${amount} Kekse** an **${preview.length} Konten**. Insgesamt werden **${previewTotal} Kekse** von deinem Konto abgebucht.`,
-          components: [confirmRow],
-        });
-        const collector = confirmMsg.createMessageComponentCollector({
-          filter: function (i) {
-            return i.user.id === msg.author.id;
-          },
-          componentType: ComponentType.Button,
-          time: 30000,
-          max: 1,
-        });
-        collector.on("collect", async function (interaction) {
-          if (interaction.customId === "payall_cancel") {
-            return interaction.update({
-              content: "Abgebrochen.",
-              components: [],
-            });
-          }
-          await interaction.update({
-            content: "Überweisung läuft...",
-            components: [],
-          });
-          const sender = await getEcoData(msg.author.id);
-          const recipients = await loadRecipients();
-          const total = amount * recipients.length;
-          if (
-            !recipients.length ||
-            sender.blocked ||
-            total > (sender.balance || 0)
-          ) {
-            return confirmMsg
-              .edit({ content: "Die Überweisung wurde abgebrochen." })
-              .catch(noop);
-          }
-          sender.balance = (sender.balance || 0) - total;
-          await setEcoData(msg.author.id, sender);
-          const logs = [
-            logTransaction(
-              msg.author.id,
-              total,
-              "minus",
-              `Payall an ${recipients.length} Konten`,
-            ),
-          ];
-          for (const r of recipients) {
-            const data = await getEcoData(r.id);
-            data.balance = (data.balance || 0) + amount;
-            await setEcoData(r.id, data);
-            logs.push(
-              logTransaction(
-                r.id,
-                amount,
-                "plus",
-                `Payall von ${sender.username || msg.author.username}`,
-              ),
-            );
-          }
-          await Promise.all(logs);
-          console.log(
-            `<@${msg.author.id}> hat per !bank payall ${amount} Kekse an ${recipients.length} Konten überwiesen (${total} Kekse).`,
-          );
-          await confirmMsg
-            .edit({
-              content: `<@${msg.author.id}> hat **${amount} Kekse** an **${recipients.length} Konten** überwiesen`,
-              allowedMentions: { parse: [] },
-            })
-            .catch(noop);
-        });
-        collector.on("end", function (collected, reason) {
-          payallBusy.delete(msg.author.id);
-          if (reason === "time") {
-            confirmMsg
-              .edit({ content: "Die Anfrage ist abgelaufen.", components: [] })
-              .catch(noop);
-          }
-        });
-        return;
+
+      const recipientData = await Promise.all(
+        recipients.map(async function (r) {
+          return {
+            id: r.id,
+            data: await getEcoData(r.id),
+          };
+        }),
+      );
+
+      if (
+        recipientData.some(function (r) {
+          return !r.data || !r.data.username || r.data.blocked;
+        })
+      ) {
+        return confirmMsg
+          .edit({ content: "Die Überweisung wurde abgebrochen." })
+          .catch(noop);
       }
+
+      await removeBalance(
+        msg.author.id,
+        total,
+        `Payall an ${recipients.length} Konten`,
+      );
+
+      for (const r of recipientData) {
+        await addBalance(
+          r.id,
+          amount,
+          `Payall von ${sender.username || msg.author.username}`,
+        );
+      }
+
+      console.log(
+        `<@${msg.author.id}> hat per !bank payall ${amount} Kekse an ${recipientData.length} Konten überwiesen (${total} Kekse).`,
+      );
+
+      await confirmMsg
+        .edit({
+          content: `<@${msg.author.id}> hat **${amount} Kekse** an **${recipientData.length} Konten** überwiesen.`,
+          allowedMentions: { parse: [] },
+        })
+        .catch(noop);
+    } catch (error) {
+      console.error("[Payall] Überweisungsfehler:", error);
+
+      await confirmMsg
+        .edit({
+          content: "Bei der Überweisung ist ein Fehler aufgetreten. Bitte prüfe die Kontostände.",
+        })
+        .catch(noop);
+    }
+  });
+
+  collector.on("end", function (collected, reason) {
+    payallBusy.delete(msg.author.id);
+
+    if (reason === "time") {
+      confirmMsg
+        .edit({
+          content: "Die Anfrage ist abgelaufen.",
+          components: [],
+        })
+        .catch(noop);
+    }
+  });
+
+  return;
+}
       if (subCommand === "get") {
         if (msg.author.id == config.users.sysadmin) {
           const existingKekse = await initEconomyGetKekse(client);
@@ -4346,19 +4490,36 @@ export async function wither(client) {
           data.witherLossTotal = 0;
           data.witherNotified = false;
         }
-        const amount = Math.max(1, Math.ceil(data.balance * 0.01));
+                const amount = Math.max(1, Math.ceil(data.balance * 0.01));
         const loss = Math.min(amount, data.balance);
-        data.balance -= loss;
-        data.witherLossTotal = (data.witherLossTotal || 0) + loss;
-        data.witherLastPenalty = now;
-        await setEcoData(userId, data);
-        await logTransaction(userId, loss, "minus", "Keks-Verfall");
-        if (!data.witherNotified && data.witherLossTotal >= data.witherLossBase * 0.1) {
-          data.witherNotified = true;
-          await setEcoData(userId, data);
+
+        await removeBalance(userId, loss, "Keks-Verfall");
+
+        const updatedData = await getEcoData(userId);
+        if (!updatedData) return;
+
+        updatedData.witherLossTotal = (updatedData.witherLossTotal || 0) + loss;
+        updatedData.witherLastPenalty = now;
+
+        if (
+          !updatedData.witherNotified &&
+          updatedData.witherLossTotal >= updatedData.witherLossBase * 0.1
+        ) {
+          updatedData.witherNotified = true;
+          await setEcoData(userId, updatedData);
+
           const user = await client.users.fetch(userId).catch(returnNull);
-          if (user) await user.send("10% deiner Kekse sind bereits vergammelt, da du seit längerer Zeit inaktiv bist.").catch(noop);
+          if (user) {
+            await user
+              .send(
+                "10% deiner Kekse sind bereits vergammelt, da du seit längerer Zeit inaktiv bist.",
+              )
+              .catch(noop);
+          }
+
+          return;
         }
+        await setEcoData(userId, updatedData);
       }).catch((error) => console.error("Wither-Fehler:", error));
     }
   };
