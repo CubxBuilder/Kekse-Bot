@@ -8366,7 +8366,7 @@ export async function removeXP(userId, amount, client, description) {
 }
 const xpCooldown = new Map();
 export async function handleMessageXP(message) {
-  if (message.author.bot || !message.guild || message.guild.id !== GUILD_ID)
+  if (message.author.bot || !message.guild || message.guild.id !== GUILD_ID || message.content.startsWith("!"))
     return;
   const now = Date.now();
   if (now - (xpCooldown.get(message.author.id) || 0) < 10000) return;
