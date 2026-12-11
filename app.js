@@ -677,7 +677,7 @@ async function handleXpModal(interaction, client) {
       "minus",
       `Shop: ${amount} XP`,
     );
-    await addXP(interaction.user.id, amount, client);
+    await addXP(interaction.user.id, amount, client, "Shop-Kauf");
     await sendPurchaseReceipt(
       interaction.user,
       `${formatNumber(amount)} XP`,
@@ -4613,7 +4613,7 @@ export async function advent2026(client) {
         await setEcoData(userId, eco);
         await logTransaction(userId, reward.amount, "plus", `Adventskalender 2026 - Türchen ${today}`);
       }
-      if (reward.type === "xp") await addXP(userId, reward.amount, client);
+      if (reward.type === "xp") await addXP(userId, reward.amount, client, "Advent 2026");
       if (reward.type === "item") await updateInventory(userId, inv => { inv.items[reward.item] = (inv.items[reward.item] || 0) + reward.amount; });
       if (today === 24) {
         eco.balance = (eco.balance || 0) + 10000;
@@ -5890,7 +5890,7 @@ export async function initCounting(client) {
     await saveCounting();
     const userData = (await getEcoData(msg.author.id)) || {};
     userData.balance = (userData.balance || 0) + 1;
-    handleMessageXP(msg);
+    await handleMessageXP(msg);
     logTransaction(msg.author.id, 1, "plus", "Counting").catch(noop);
     await setEcoData(msg.author.id, userData);
     const myScore = countingData.scoreboard[msg.author.id] ?? 0;
@@ -6298,7 +6298,7 @@ export async function initGiveaway(client) {
       console.log(
         `<@${interaction.user.id}> hat versucht am Giveaway für "${data.price}" teilzunehmen.`,
       );
-      addXP(interaction.user.id, 10, client);
+      await addXP(interaction.user.id, 10, client, "Giveaway Teilnahme");
       let replyText = "Du hast das Giveaway erfolgreich betreten!";
       if (totalTickets === 2) {
         replyText += " (Inklusive **doppelter Chance** durch deine Rolle!)";
@@ -6337,7 +6337,7 @@ export async function initGiveaway(client) {
         ],
       })
       .catch(noop);
-    addXP(interaction.user.id, 10, client);
+    await addXP(interaction.user.id, 10, client, "Giveaway Teilnahme");
     let replyText = "Du hast das Giveaway erfolgreich betreten!";
     if (totalTickets === 2) {
       replyText += " (Inklusive **doppelter Chance** durch deine Rolle!)";
@@ -8305,7 +8305,7 @@ const ROLES_TIERS = [
   { id: config.roles.rank.obsidian, needed: 100000, name: "Obsidian" },
 ];
 const invitesTracker = new Map();
-export async function addXP(userId, xpAmount, client) {
+export async function addXP(userId, xpAmount, client, description) {
   if (xpAmount <= 0) return;
   const userData = await getXpData(userId);
   let currentTier = userData.rang !== undefined ? userData.rang : 0;
@@ -8325,6 +8325,7 @@ export async function addXP(userId, xpAmount, client) {
     currentTier++;
     leveledUp = true;
   }
+  console.log(`<@${userId}> +${xpAmount} XP | ${description}`);
   await setXpData(userId, { rang: currentTier, xp: currentXp });
   if (leveledUp && client) {
     try {
@@ -8347,7 +8348,7 @@ async function applyTierRole(userId, tier, client) {
   await member.roles.remove(ROLES_TIERS.map((t) => t.id)).catch(noop);
   await member.roles.add(ROLES_TIERS[tier].id).catch(noop);
 }
-export async function removeXP(userId, amount, client) {
+export async function removeXP(userId, amount, client, description) {
   if (amount <= 0) return;
   const d = await getXpData(userId);
   let tier = d.rang !== undefined ? d.rang : 0;
@@ -8359,6 +8360,7 @@ export async function removeXP(userId, amount, client) {
     changed = true;
   }
   if (xp < 0) xp = 0;
+  console.log(`<@${userId}> -${xpAmount} XP | ${description}`);
   await setXpData(userId, { rang: tier, xp });
   if (changed) await applyTierRole(userId, tier, client);
 }
@@ -8369,7 +8371,7 @@ export function handleMessageXP(message) {
   const now = Date.now();
   if (now - (xpCooldown.get(message.author.id) || 0) < 10000) return;
   xpCooldown.set(message.author.id, now);
-  addXP(message.author.id, 1, message.client);
+  await addXP(message.author.id, 1, message.client, "Message");
 }
 export function startVoiceXpTracker(client) {
   setInterval(async () => {
@@ -8384,7 +8386,7 @@ export function startVoiceXpTracker(client) {
           voiceState.channelId !== config.channels.afkVoice &&
           voiceState.channel.members.filter((m) => !m.user.bot).size > 1
         ) {
-          await addXP(voiceState.id, 2, client);
+          await addXP(voiceState.id, 2, client, "Voice-Channel");
         }
       });
     } catch (err) {
@@ -8424,7 +8426,7 @@ export async function handleGuildMemberAdd(member) {
     ) {
       const previous = await getIData(`joined_${member.id}`);
       if (!previous.awarded) {
-        await addXP(inviteUsed.inviter.id, 50, member.client);
+        await addXP(inviteUsed.inviter.id, 50, member.client, "Invite");
         await setIData(`joined_${member.id}`, {
           inviterId: inviteUsed.inviter.id,
           joinedAt: Date.now(),
@@ -8473,7 +8475,7 @@ export async function syncExistingUsers(client) {
 }
 client.on("messageCreate", async (message) => {
   if (message.channelId == config.channels.counting) return;
-  handleMessageXP(message);
+  await handleMessageXP(message);
 });
 client.on("guildMemberAdd", async (member) => {
   await handleGuildMemberAdd(member);
@@ -8490,7 +8492,7 @@ async function handleInviteLeave(member) {
   await setIData(`joined_${member.id}`, record);
   const before = await getXpData(record.inviterId);
   const tierBefore = before.rang !== undefined ? before.rang : 0;
-  await removeXP(record.inviterId, record.xp, member.client);
+  await removeXP(record.inviterId, record.xp, member.client, "Invited User Left");
   const after = await getXpData(record.inviterId);
   const tierAfter = after.rang !== undefined ? after.rang : 0;
   const xpAfter = after.xp !== undefined ? after.xp : 0;
@@ -10120,12 +10122,12 @@ if (
       }
       case "add-xp":
         if (isNaN(val) || val <= 0) fail("Ungültige Menge");
-        await addXP(userId, val, client);
+        await addXP(userId, val, client, "Gutschrift");
         info = `+${val} XP`;
         break;
       case "remove-xp":
         if (isNaN(val) || val <= 0) fail("Ungültige Menge");
-        await removeXP(userId, val, client);
+        await removeXP(userId, val, client, "Abzug");
         info = `-${val} XP`;
         break;
       case "add-kekse":
