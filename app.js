@@ -8365,7 +8365,7 @@ export async function removeXP(userId, amount, client, description) {
   if (changed) await applyTierRole(userId, tier, client);
 }
 const xpCooldown = new Map();
-export function handleMessageXP(message) {
+export async function handleMessageXP(message) {
   if (message.author.bot || !message.guild || message.guild.id !== GUILD_ID)
     return;
   const now = Date.now();
