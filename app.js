@@ -8130,7 +8130,9 @@ export function initVoiceChannels(client) {
             `**Kanal:** \`${channelName}\``,
           );
         }
-      } catch (err) { }
+      } catch (err) {
+        console.error(err);
+      }
     }
   });
 }
@@ -9903,26 +9905,39 @@ async function usersActionHandler(req, res) {
     const note =
       (reason && String(reason).trim().slice(0, 200)) || "Kein Grund";
     let info = "";
-    if (["timeout", "kick", "ban"].includes(action)) {
-      const actorRank = DASHBOARD_RANKS[level] || 0;
-      if (
-        actorRank < DASHBOARD_RANKS.super &&
-        (await dashboardLevelOfDiscordId(userId)) >= actorRank
-      ) {
-        fail(
-          "Nutzer mit gleicher oder höherer Dashboard-Berechtigung können nicht bestraft werden.",
-        );
-      }
-      const targetRank = getRankIndex(guild, userId, member);
-      if (
-        actorRank < DASHBOARD_RANKS.super &&
-        targetRank >= (level === "mod" ? 3 : 4)
-      ) {
-        fail(
-          "Dieses Mitglied kann mit deiner Berechtigung nicht bestraft werden.",
-        );
-      }
-    }
+if (
+  [
+    "timeout",
+    "untimeout",
+    "kick",
+    "ban",
+    "unban",
+    "warn",
+    "unwarn",
+  ].includes(action)
+) {
+  const actorRank = DASHBOARD_RANKS[level] || 0;
+
+  if (
+    actorRank < DASHBOARD_RANKS.super &&
+    (await dashboardLevelOfDiscordId(userId)) >= actorRank
+  ) {
+    fail(
+      "Nutzer mit gleicher oder höherer Dashboard-Berechtigung können nicht moderiert werden.",
+    );
+  }
+
+  const targetRank = getRankIndex(guild, userId, member);
+
+  if (
+    actorRank < DASHBOARD_RANKS.super &&
+    targetRank >= (level === "mod" ? 3 : 4)
+  ) {
+    fail(
+      "Dieses Mitglied kann mit deiner Berechtigung nicht moderiert werden.",
+    );
+  }
+}
     switch (action) {
       case "promote-user":
         info = await clanChange(client, needMember(), "promote");
@@ -9970,14 +9985,19 @@ async function usersActionHandler(req, res) {
         info = `${action === "add-kekse" ? "+" : "-"}${val} Kekse`;
         break;
       }
-      case "purge-data":
-        if (getRankIndex(guild, userId, member) >= 4)
-          fail(
-            "Admins und der Systemadministrator können nicht zurückgesetzt werden.",
-          );
-        info = await purgeUserData(userId, { guild, member });
-        statsCache.time = 0;
-        break;
+case "purge-data":
+  if (
+    getRankIndex(guild, userId, member) >= 4 ||
+    (await dashboardLevelOfDiscordId(userId)) >= DASHBOARD_RANKS.admin
+  ) {
+    fail(
+      "Admins und der Systemadministrator können nicht zurückgesetzt werden.",
+    );
+  }
+
+  info = await purgeUserData(userId, { guild, member });
+  statsCache.time = 0;
+  break;
       case "toggle-block": {
         const d = await needAccount();
         d.blocked = !d.blocked;
@@ -11632,8 +11652,15 @@ async function purgeUserData(userId, options) {
   }
   const names = await collectUserNames(userId, member);
   const parts = [];
-  if (await deleteStorageKeys("economy", [userId, "tx_" + userId]))
-    if (await deleteStorageKeys("economy", [userId, "tx_" + userId, "inv_" + userId])) parts.push("Konto und Transaktionen");
+if (
+  await deleteStorageKeys("economy", [
+    userId,
+    "tx_" + userId,
+    "inv_" + userId,
+  ])
+) {
+  parts.push("Konto, Transaktionen und Inventar");
+}
   if (await deleteStorageKeys("xp", [userId])) parts.push("XP und Rang");
   if (await purgeInviteData(userId)) parts.push("Einladungsdaten");
   if (await purgeCountingData(userId, guild)) parts.push("Counting-Stand");
