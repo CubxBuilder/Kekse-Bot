@@ -452,7 +452,7 @@ async function logTransaction(userId, amount, type, description) {
       { upsert: true },
     );
     let p = (type == "plus") ? "+" : "-";
-    console.log(`<@${userId}> ${p}${amount}Kekse | ${description}`);
+    console.log(`<@${userId}> ${p}${amount} Kekse | ${description}`);
   } catch (err) {
     console.error(err);
   }
@@ -675,7 +675,7 @@ async function handleXpModal(interaction, client) {
       interaction.user.id,
       price,
       "minus",
-      `Shop: ${amount} XP`,
+      `Shop-Kauf`,
     );
     await addXP(interaction.user.id, amount, client, "Shop-Kauf");
     await sendPurchaseReceipt(
@@ -765,7 +765,7 @@ async function handleRankConfirm(interaction) {
       interaction.user.id,
       price,
       "minus",
-      `Shop: Rang ${next.name}`,
+      `Shop-Kauf`,
     );
     await addXP(interaction.user.id, ROLES_TIERS[rank].needed - xp, client);
     await sendPurchaseReceipt(
@@ -10136,10 +10136,10 @@ if (
         const d = await needAccount();
         if (action === "add-kekse") {
           d.balance = (d.balance || 0) + val;
-          await logTransaction(userId, val, "plus", "Dashboard Gutschrift");
+          await logTransaction(userId, val, "plus", "Gutschrift");
         } else {
           d.balance = Math.max(0, (d.balance || 0) - val);
-          await logTransaction(userId, val, "minus", "Dashboard Abzug");
+          await logTransaction(userId, val, "minus", "Abzug");
         }
         await setEcoData(userId, d);
         info = `${action === "add-kekse" ? "+" : "-"}${val} Kekse`;
@@ -10165,7 +10165,7 @@ case "purge-data":
           userId,
           0,
           "neutral",
-          `Konto durch Dashboard ${d.blocked ? "gesperrt" : "entsperrt"}`,
+          `Konto ${d.blocked ? "gesperrt" : "entsperrt"}`,
         );
         await setEcoData(userId, d);
         info = d.blocked ? "Konto gesperrt" : "Konto entsperrt";
