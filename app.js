@@ -1424,7 +1424,7 @@ async function handleShopItem(interaction, itemType, confirmed) {
     await respond({
       content: `Kauf erfolgreich: **${item.name}** liegt jetzt in deinem Inventar. Löse es in \`!inventory\` ein.`,
     });
-
+    console.log(`<@${interaction.user.id}> +${item.name} | Shop-Kauf`)
     await sendPurchaseReceipt(
       interaction.user,
       item.name,
