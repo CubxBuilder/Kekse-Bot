@@ -3200,7 +3200,7 @@ export async function initEconomySystem(client) {
         const crashEmbed = (crashed = false, cashedAt = null) => {
           if (crashed)
             return new EmbedBuilder()
-              .setTitle(":boom: CRASH!")
+              .setTitle("CRASH!")
               .setDescription(
                 `Gecrasht bei **${crashPoint.toFixed(2)}x**!\n\nEinsatz: **${betAmount} Kekse** - **Verloren!**\nNeuer Kontostand: **${userData.balance} Kekse**`,
               )
@@ -3208,7 +3208,7 @@ export async function initEconomySystem(client) {
           if (cashedAt !== null) {
             const win = Math.floor(betAmount * cashedAt);
             return new EmbedBuilder()
-              .setTitle(":white_check_mark: Cash Out!")
+              .setTitle("Cash Out!")
               .setDescription(
                 `Ausgecasht bei **${cashedAt.toFixed(2)}x**!\n\nGewinn: **+${win - betAmount} Kekse**\nNeuer Kontostand: **${userData.balance} Kekse**`,
               )
@@ -12314,17 +12314,6 @@ const commands = [
     .setContexts(0)
     .setIntegrationTypes(0),
   new SlashCommandBuilder()
-    .setName("crash")
-    .setDescription("Starte ein Crash-Multiplikator-Spiel")
-    .addIntegerOption((opt) =>
-      opt
-        .setName("einsatz")
-        .setDescription("Einsatz in Keksen")
-        .setRequired(true),
-    )
-    .setContexts(0)
-    .setIntegrationTypes(0),
-  new SlashCommandBuilder()
     .setName("highlow")
     .setDescription("Errate, ob die nächste Karte höher oder niedriger ist")
     .addIntegerOption((opt) =>
@@ -13319,22 +13308,6 @@ async function handleSlashCommand(interaction) {
         content: `Du bist dem Jackpot beigetreten! Einsatz: **${betAmount} Kekse** (${userChance}% Chance)\nPool: **${jackpotState.totalPool} Kekse**\nZiehung findet ${timestamp} statt.`,
         flags: [MessageFlags.Ephemeral],
       });
-    }
-    if (commandName === "crash") {
-      if (crashGames.has(user.id)) {
-        return interaction.reply({
-          content: "Du hast bereits ein aktives Crash-Spiel!",
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-      userData.balance -= betAmount;
-      await logTransaction(user.id, betAmount, "minus", "Casino Crash");
-      await setEcoData(user.id, userData);
-      await playCrash(user.id, betAmount, userData.balance, async (payload) => {
-        await interaction.reply(payload);
-        return interaction.fetchReply();
-      });
-      return;
     }
     if (commandName === "highlow") {
       if (hlGames.has(user.id)) {
