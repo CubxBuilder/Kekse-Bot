@@ -2048,13 +2048,13 @@ async function playCrash(userId, betAmount, startBalance, reply) {
       `<@${userId}> hat den Crash beendet (${net >= 0 ? "+" : ""}${net} Kekse).`,
     );
     let headline = `**Gecrasht bei ${crashPoint.toFixed(2)}x**`;
-    let detail = "Die Rakete ist explodiert.";
+    let detail = "";
     if (cashedAt !== null) {
       headline = `**Ausgecasht bei ${cashedAt.toFixed(2)}x**`;
-      detail = "Rechtzeitig ausgezahlt.";
+      detail = "";
     } else if (timedOut) {
       headline = "**Zeit abgelaufen**";
-      detail = "Du hast nicht rechtzeitig ausgezahlt.";
+      detail = "";
     }
     await gameMsg
       .edit({
@@ -9249,7 +9249,7 @@ async function getBans(guild) {
 }
 async function dashLog(level, action, userId, details) {
   console.log(
-    `[Dashboard] (${level}) ${action} -> <@${userId}>${details ? " | " + details : ""}`,
+    `(${level}) ${action} -> <@${userId}>${details ? " | " + details : ""}`,
   );
   const ch = client.channels.cache.get(config.channels.logs);
   if (!ch) return;
