@@ -458,37 +458,33 @@ async function logTransaction(userId, amount, type, description) {
   }
 }
 export async function addBalance(userId, amount, description = "Gutschrift") {
-  if (!Number.isFinite(amount) || amount <= 0) {
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
     throw new Error("Ungültiger Betrag");
   }
-
   const data = await getEcoData(userId);
-
+  if (!data || !data.username || data.blocked) {
+    throw new Error("Konto nicht verfügbar");
+  }
   data.balance = (data.balance || 0) + amount;
-
   await setEcoData(userId, data);
   await logTransaction(userId, amount, "plus", description);
-
   return data.balance;
 }
-
 export async function removeBalance(userId, amount, description = "Abbuchung") {
-  if (!Number.isFinite(amount) || amount <= 0) {
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
     throw new Error("Ungültiger Betrag");
   }
-
   const data = await getEcoData(userId);
+  if (!data || !data.username || data.blocked) {
+    throw new Error("Konto nicht verfügbar");
+  }
   const balance = data.balance || 0;
-
   if (balance < amount) {
     throw new Error("Nicht genügend Kekse");
   }
-
   data.balance = balance - amount;
-
   await setEcoData(userId, data);
   await logTransaction(userId, amount, "minus", description);
-
   return data.balance;
 }
 import { dbGet, dbSet, dbDelete, dbConnection } from "./database.js";
@@ -4489,6 +4485,7 @@ export async function wither(client) {
           data.witherLossBase = data.balance;
           data.witherLossTotal = 0;
           data.witherNotified = false;
+          await setEcoData(userId, data);
         }
                 const amount = Math.max(1, Math.ceil(data.balance * 0.01));
         const loss = Math.min(amount, data.balance);
