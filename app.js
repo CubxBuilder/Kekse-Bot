@@ -190,10 +190,7 @@ async function runJackpotDraw(channel) {
       break;
     }
   }
-  const winnerData = await getEcoData(winner.userId);
-  winnerData.balance = (winnerData.balance || 0) + totalPool;
-  await logTransaction(winner.userId, totalPool, "plus", "Casino Jackpot");
-  await setEcoData(winner.userId, winnerData);
+  await adjustBalance(winner.userId, totalPool, "Casino Jackpot");
   const chance = ((winner.betAmount / totalPool) * 100).toFixed(1);
   const winEmbed = casinoEmbed({
     title: "Jackpot",
@@ -883,10 +880,7 @@ export function initGoldenCookie(client) {
     }
     try {
       await withUserLock(userId, async function () {
-        const fresh = await getEcoData(userId);
-        fresh.balance = (fresh.balance || 0) + amount;
-        await setEcoData(userId, fresh);
-        await logTransaction(userId, amount, "plus", "Goldener Keks");
+        await adjustBalance(userId, amount, "Goldener Keks");
       });
       console.log(
         `<@${userId}> hat einen goldenen Keks eingesammelt (${amount} Kekse).`,
@@ -2511,12 +2505,10 @@ async function playHighLow(userId, betAmount, startBalance, limitText, reply) {
   const payout = async (total) => {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        const fresh = await getEcoData(userId);
         if (total > 0) {
-          fresh.balance = (fresh.balance || 0) + total;
-          await setEcoData(userId, fresh);
-          await logTransaction(userId, total, "plus", "Casino Higher Lower");
+          return await adjustBalance(userId, total, "Casino Higher Lower");
         }
+        const fresh = await getEcoData(userId);
         return fresh.balance || 0;
       } catch (error) {
         console.error("Fehler bei der Higher/Lower-Auszahlung:", error);
@@ -2819,12 +2811,8 @@ async function playBlackjack(userId, betAmount, startBalance, reply) {
     return total;
   };
   const credit = async (total) => {
+    if (total > 0) return adjustBalance(userId, total, "Casino Blackjack");
     const fresh = await getEcoData(userId);
-    if (total > 0) {
-      fresh.balance = (fresh.balance || 0) + total;
-      await logTransaction(userId, total, "plus", "Casino Blackjack");
-      await setEcoData(userId, fresh);
-    }
     return fresh.balance || 0;
   };
   const buildRow = () =>
@@ -4624,17 +4612,13 @@ async function fuehreGehaltszahlungAus(now) {
       })
       .replace(",", "");
     for (const member of team) {
-      const userData = await getEcoData(member.user.id);
-      userData.balance = (userData.balance || 0) + 10000;
-      console.log(
-        `@${member.user.id}> wurde der monatliche Team-Lohn in höhe von 10000 Keksen gutgeschrieben. Neuer Kontostand: ${userData.balance} Kekse`,
-      );
-      await setEcoData(member.user.id, userData);
-      await logTransaction(
+      const newBalance = await adjustBalance(
         member.user.id,
         10000,
-        "plus",
         "Monatlicher Lohn (Team)",
+      );
+      console.log(
+        `<@${member.user.id}> wurde der monatliche Team-Lohn in höhe von 10000 Keksen gutgeschrieben. Neuer Kontostand: ${newBalance} Kekse`,
       );
       const embed = {
         title: ":white_check_mark: Monatlicher Lohn",
@@ -4769,10 +4753,7 @@ export function initAdminFun(client) {
             } else {
               clearInterval(interval);
               await animMessage.edit(renderFrame(currentStep, true));
-              const data = await getEcoData(msg.author.id);
-              data.balance += 10;
-              await setEcoData(msg.author.id, data);
-              await logTransaction(msg.author.id, 10, "plus", `AdminFun (Marathon)`);
+              await adjustBalance(msg.author.id, 10, "AdminFun (Marathon)");
               await msg.reply('Du hast 10 Kekse gefunden!');
               isMarathonRunning = false;
             }
@@ -6052,15 +6033,11 @@ export async function initCounting(client) {
       const claimKey = `${userId}_${milestone.score}`;
       if (countingData.milestonesClaimed[claimKey]) continue;
       countingData.milestonesClaimed[claimKey] = true;
-      const mileUserData = (await getEcoData(userId)) || {};
-      mileUserData.balance = (mileUserData.balance || 0) + milestone.reward;
-      await logTransaction(
+      await adjustBalance(
         userId,
         milestone.reward,
-        "plus",
         `Counting Meilenstein ${milestone.score}`,
       );
-      await setEcoData(userId, mileUserData);
       await channel
         .send(
           `:tada: <@${userId}> hat **${milestone.score} Zählungen** erreicht und erhält **${milestone.reward} Kekse** als Belohnung!`,
@@ -6276,11 +6253,8 @@ export async function initCounting(client) {
     countingData.lastMessageId = msg.id;
     if (!syncMode) msg.react("✅").catch(noop);
     await saveCounting();
-    const userData = (await getEcoData(msg.author.id)) || {};
-    userData.balance = (userData.balance || 0) + 1;
     await handleMessageXP(msg);
-    logTransaction(msg.author.id, 1, "plus", "Counting").catch(noop);
-    await setEcoData(msg.author.id, userData);
+    await adjustBalance(msg.author.id, 1, "Counting");
     const myScore = countingData.scoreboard[msg.author.id] ?? 0;
     if (myScore > topScore) {
       topScore = myScore;
@@ -7616,15 +7590,7 @@ export function initRefunds(client) {
       return newId;
     });
     await withUserLock(msg.author.id, async () => {
-      const eco = await getEcoData(msg.author.id);
-      eco.balance = (eco.balance || 0) + amount;
-      await setEcoData(msg.author.id, eco);
-      await logTransaction(
-        msg.author.id,
-        amount,
-        "plus",
-        `Refund-Guthaben #${id}`,
-      );
+      await adjustBalance(msg.author.id, amount, `Refund-Guthaben #${id}`);
     });
     console.log(
       `<@${msg.author.id}> hat Refund-Request #${id} über ${amount} Kekse für <@${userId}> erstellt.`,
@@ -7774,16 +7740,11 @@ export function initRefunds(client) {
       return finish(`Refund #${request.id} wurde genehmigt.`);
     }
     const modBalance = await withUserLock(request.modId, async () => {
-      const eco = await getEcoData(request.modId);
-      eco.balance = (eco.balance || 0) - request.amount;
-      await setEcoData(request.modId, eco);
-      await logTransaction(
+      return adjustBalance(
         request.modId,
-        request.amount,
-        "minus",
+        -request.amount,
         `Refund #${request.id} abgelehnt`,
       );
-      return eco.balance;
     });
     await sendRefundLog("abgelehnt", request, interaction.user);
     await sendDashboardDm(
