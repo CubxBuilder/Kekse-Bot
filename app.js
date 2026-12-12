@@ -2674,6 +2674,31 @@ async function playHighLow(userId, betAmount, startBalance, limitText, reply) {
       });
   });
 }
+function buildCrashEmbed(state) {
+  if (state.crashed) {
+    return new EmbedBuilder()
+      .setTitle("CRASH!")
+      .setDescription(
+        `Gecrasht bei **${state.crashPoint.toFixed(2)}x**!\n\nEinsatz: **${state.bet} Kekse** - **Verloren!**\nNeuer Kontostand: **${state.balance} Kekse**`,
+      )
+      .setColor(0x333333);
+  }
+  if (state.cashedAt !== null && state.cashedAt !== undefined) {
+    const win = Math.floor(state.bet * state.cashedAt);
+    return new EmbedBuilder()
+      .setTitle("Cash Out!")
+      .setDescription(
+        `Ausgecasht bei **${state.cashedAt.toFixed(2)}x**!\n\nGewinn: **+${win - state.bet} Kekse**\nNeuer Kontostand: **${state.balance} Kekse**`,
+      )
+      .setColor(0x333333);
+  }
+  return new EmbedBuilder()
+    .setTitle("Crash")
+    .setDescription(
+      `**${state.multiplier.toFixed(2)}x** - Steigt noch…\n\nEinsatz: **${state.bet} Kekse**\nMöglicher Gewinn: **${Math.floor(state.bet * state.multiplier)} Kekse**\n\nDrücke **Cash Out** vor dem Crash!`,
+    )
+    .setColor(EMBED_COLOR);
+}
 async function playCrash(userId, betAmount, startBalance, reply) {
   const crashPoint = parseFloat(
     Math.max(1.01, 0.97 / (1 - Math.random())).toFixed(2),
@@ -2682,28 +2707,16 @@ async function playCrash(userId, betAmount, startBalance, reply) {
   let finished = false;
   let intervalHandle = null;
   crashGames.set(userId, true);
-  function possible() {
-    return Math.floor(betAmount * multiplier);
-  }
   function buildRow() {
     return new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`crash_cashout_${userId}`)
-        .setLabel(`Cash Out (${possible()} Kekse)`)
+        .setLabel(`Cash Out (${Math.floor(betAmount * multiplier)} Kekse)`)
         .setStyle(ButtonStyle.Success),
     );
   }
   function buildRunning() {
-    return casinoEmbed({
-      title: "Crash",
-      bet: betAmount,
-      headline: `**${multiplier.toFixed(2)}x**`,
-      detail: "Steigt noch…\nDrücke **Cash Out** vor dem Crash!",
-      outcome: "Möglicher Gewinn",
-      amount: `${possible()} Kekse`,
-      balance: startBalance,
-      running: true,
-    });
+    return buildCrashEmbed({ bet: betAmount, multiplier });
   }
   let gameMsg;
   try {
@@ -2713,6 +2726,7 @@ async function playCrash(userId, betAmount, startBalance, reply) {
     });
   } catch (error) {
     crashGames.delete(userId);
+    await addBalance(userId, betAmount, "Casino Crash (Rückerstattung)").catch(noop);
     throw error;
   }
   const collector = gameMsg.createMessageComponentCollector({
@@ -2722,42 +2736,43 @@ async function playCrash(userId, betAmount, startBalance, reply) {
     componentType: ComponentType.Button,
     time: 120000,
   });
-  async function finish(cashedAt, timedOut) {
+  async function finish(cashedAt) {
     if (finished) return;
     finished = true;
     clearInterval(intervalHandle);
     collector.stop("done");
     crashGames.delete(userId);
     const total = cashedAt === null ? 0 : Math.floor(betAmount * cashedAt);
-    const fresh = await getEcoData(userId);
-    if (total > 0) {
-      fresh.balance = (fresh.balance || 0) + total;
-      await logTransaction(userId, total, "plus", "Casino Crash");
-      await setEcoData(userId, fresh);
+    let balance;
+    try {
+      balance = await withUserLock(userId, async function () {
+        if (total > 0) return addBalance(userId, total, "Casino Crash");
+        const data = await getEcoData(userId);
+        return data.balance || 0;
+      });
+    } catch (error) {
+      console.error("Fehler bei der Crash-Auszahlung:", error);
+      await gameMsg
+        .edit({
+          content: "Die Auszahlung ist fehlgeschlagen. Bitte erstelle ein Ticket.",
+          components: [],
+        })
+        .catch(noop);
+      return;
     }
     const net = total - betAmount;
     console.log(
       `<@${userId}> hat den Crash beendet (${net >= 0 ? "+" : ""}${net} Kekse).`,
     );
-    let headline = `**Gecrasht bei ${crashPoint.toFixed(2)}x**`;
-    let detail = "";
-    if (cashedAt !== null) {
-      headline = `**Ausgecasht bei ${cashedAt.toFixed(2)}x**`;
-      detail = "";
-    } else if (timedOut) {
-      headline = "**Zeit abgelaufen**";
-      detail = "";
-    }
     await gameMsg
       .edit({
         embeds: [
-          casinoEmbed({
-            title: "Crash",
+          buildCrashEmbed({
             bet: betAmount,
-            headline,
-            detail,
-            ...casinoResult(net),
-            balance: fresh.balance || 0,
+            crashPoint,
+            cashedAt,
+            balance,
+            crashed: cashedAt === null,
           }),
         ],
         components: [],
@@ -2776,16 +2791,16 @@ async function playCrash(userId, betAmount, startBalance, reply) {
     }
     const cashedAt = multiplier;
     interaction.deferUpdate().catch(noop);
-    await finish(cashedAt, false);
+    await finish(cashedAt);
   });
   collector.on("end", async function (collected, reason) {
-    if (reason === "time") await finish(null, true);
+    if (reason === "time") await finish(null);
   });
   intervalHandle = setInterval(async function () {
     if (finished) return;
     multiplier = parseFloat((multiplier + 0.2).toFixed(2));
     if (multiplier >= crashPoint) {
-      await finish(null, false);
+      await finish(null);
       return;
     }
     await gameMsg
@@ -2958,6 +2973,386 @@ async function playBlackjack(userId, betAmount, startBalance, reply) {
       .catch(noop);
   });
 }
+const CASINO_GAMES = ["roulette", "coinflip", "jackpot", "crash", "highlow", "blackjack", "slot"];
+const CASINO_USAGE = {
+  roulette: "!casino roulette <Einsatz> <red|black|even|odd|0-36>",
+  coinflip: "!casino coinflip <Einsatz> <heads|tails>",
+  jackpot: "!casino jackpot <Einsatz>",
+  crash: "!casino crash <Einsatz>",
+  highlow: "!casino highlow <Einsatz>",
+  blackjack: "!casino blackjack <Einsatz>",
+  slot: "!casino slot <Einsatz>",
+};
+const ROULETTE_RED = new Set([
+  1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36,
+]);
+function casinoResult(payout) {
+  if (payout > 0) {
+    return { color: 0x57f287, outcome: `Gewonnen: **+${payout} Kekse**` };
+  }
+  if (payout < 0) {
+    return { color: 0xed4245, outcome: `Verloren: **${-payout} Kekse**` };
+  }
+  return { color: EMBED_COLOR, outcome: "Einsatz zurück: **0 Kekse**" };
+}
+function casinoEmbed(options) {
+  const lines = [options.headline];
+  if (options.detail) lines.push(options.detail);
+  lines.push("");
+  lines.push(`Einsatz: **${options.bet} Kekse**`);
+  lines.push(options.outcome);
+  lines.push(`Neuer Kontostand: **${options.balance} Kekse**`);
+  return new EmbedBuilder()
+    .setTitle(options.title)
+    .setDescription(lines.join("\n"))
+    .setColor(options.color);
+}
+async function applyCasinoDelta(userId, delta, description) {
+  if (delta > 0) return addBalance(userId, delta, description);
+  if (delta < 0) return removeBalance(userId, -delta, description);
+  const data = await getEcoData(userId);
+  return data.balance || 0;
+}
+function evaluateRoulette(betType, spin, bet) {
+  const color = spin === 0 ? "green" : ROULETTE_RED.has(spin) ? "red" : "black";
+  const number = /^\d+$/.test(betType) ? parseInt(betType, 10) : NaN;
+  if (!isNaN(number) && number >= 0 && number <= 36) {
+    return { payout: spin === number ? bet * 35 : -bet, desc: `Zahl ${number}` };
+  }
+  const rules = {
+    red: { won: color === "red", desc: ":red_circle: Rot" },
+    black: { won: color === "black", desc: ":black_circle: Schwarz" },
+    even: { won: spin !== 0 && spin % 2 === 0, desc: "Gerade" },
+    odd: { won: spin % 2 !== 0, desc: "Ungerade" },
+    "1-18": { won: spin >= 1 && spin <= 18, desc: "1-18" },
+    "19-36": { won: spin >= 19 && spin <= 36, desc: "19-36" },
+  };
+  const rule = lookupKey(rules, betType);
+  if (!rule) return null;
+  return { payout: rule.won ? bet : -bet, desc: rule.desc };
+}
+async function playRouletteGame(ctx) {
+  const betType = String(ctx.option || "").toLowerCase();
+  if (!betType) {
+    return ctx.fail(
+      "Bitte gib eine Wettart an: `red`, `black`, `even`, `odd`, eine Zahl `0`-`36`.",
+    );
+  }
+  const spin = Math.floor(Math.random() * 37);
+  const outcome = evaluateRoulette(betType, spin, ctx.bet);
+  if (!outcome) {
+    return ctx.fail(
+      "Ungültige Wettart. Nutze: `red`, `black`, `even`, `odd`, eine Zahl (0–36), `1-18` oder `19-36`.",
+    );
+  }
+  const balance = await applyCasinoDelta(ctx.userId, outcome.payout, "Casino Roulette");
+  const emoji =
+    spin === 0 ? ":green_circle:" : ROULETTE_RED.has(spin) ? ":red_circle:" : ":black_circle:";
+  console.log(
+    `<@${ctx.userId}> hat im Roulette ${Math.abs(outcome.payout)} Kekse ${outcome.payout > 0 ? "gewonnen" : "verloren"}.`,
+  );
+  return ctx.reply({
+    embeds: [
+      casinoEmbed({
+        title: "Roulette",
+        bet: ctx.bet,
+        headline: `**${emoji} ${spin}**`,
+        detail: `Deine Wette: ${outcome.desc}`,
+        ...casinoResult(outcome.payout),
+        balance,
+      }),
+    ],
+  });
+}
+async function playCoinflipGame(ctx) {
+  const choice = String(ctx.option || "").toLowerCase();
+  if (choice !== "heads" && choice !== "tails") {
+    return ctx.fail("Bitte wähle `heads` (Kopf) oder `tails` (Zahl).");
+  }
+  const flip = Math.random() < 0.5 ? "heads" : "tails";
+  const won = flip === choice;
+  const payout = won ? ctx.bet : -ctx.bet;
+  const balance = await applyCasinoDelta(ctx.userId, payout, "Casino Coinflip");
+  console.log(
+    `<@${ctx.userId}> hat im Coinflip ${ctx.bet} Kekse ${won ? "gewonnen" : "verloren"}.`,
+  );
+  return ctx.reply({
+    embeds: [
+      casinoEmbed({
+        title: "Coinflip",
+        bet: ctx.bet,
+        headline: `**${flip === "heads" ? "Kopf (Heads)" : "Zahl (Tails)"}**`,
+        detail: `Du hast auf ${choice === "heads" ? "Kopf" : "Zahl"} gesetzt.`,
+        ...casinoResult(payout),
+        balance,
+      }),
+    ],
+  });
+}
+async function playSlotGame(ctx) {
+  const result = playSlot(ctx.bet);
+  const balance = await applyCasinoDelta(ctx.userId, result.payout, "Casino Slot");
+  console.log(
+    `<@${ctx.userId}> hat die Slotmaschine gespielt (${result.payout} Kekse).`,
+  );
+  return ctx.reply({ embeds: [buildSlotEmbed(result, ctx.bet, balance)] });
+}
+async function playBlackjackGame(ctx) {
+  const balance = await removeBalance(ctx.userId, ctx.bet, "Casino Blackjack");
+  await playBlackjack(ctx.userId, ctx.bet, balance, ctx.replyMessage);
+}
+async function playCrashGame(ctx) {
+  if (crashGames.has(ctx.userId)) {
+    return ctx.fail("Du hast bereits ein aktives Crash-Spiel!");
+  }
+  const balance = await removeBalance(ctx.userId, ctx.bet, "Casino Crash");
+  console.log(`<@${ctx.userId}> hat einen Crash gestartet.`);
+  await playCrash(ctx.userId, ctx.bet, balance, ctx.replyMessage);
+}
+async function playHighLowGame(ctx) {
+  if (hlGames.has(ctx.userId)) {
+    return ctx.fail("Du hast bereits ein aktives Higher/Lower-Spiel!");
+  }
+  const today = new Date().toLocaleDateString("de-DE", { timeZone: TIMEZONE });
+  const before = await getEcoData(ctx.userId);
+  const countToday = before.hl_cooldown_date === today ? before.hl_today_count || 0 : 0;
+  if (countToday >= 5) {
+    return ctx.fail(
+      "Du hast dein Limit von **5 Higher/Lower-Spielen** für heute bereits erreicht! Komm morgen wieder.",
+    );
+  }
+  const balance = await removeBalance(ctx.userId, ctx.bet, "Casino Higher Lower");
+  const data = await getEcoData(ctx.userId);
+  data.hl_cooldown_date = today;
+  data.hl_today_count = countToday + 1;
+  await setEcoData(ctx.userId, data);
+  hlGames.set(ctx.userId, true);
+  console.log(`<@${ctx.userId}> hat ein Higher/Lower-Spiel gestartet.`);
+  await playHighLow(
+    ctx.userId,
+    ctx.bet,
+    balance,
+    `Spiel ${countToday + 1}/5 heute`,
+    ctx.replyMessage,
+  );
+}
+async function playJackpotGame(ctx) {
+  if (jackpotState.entries.length === 0 && isJackpotLocked()) {
+    return ctx.fail(JACKPOT_LOCK_TEXT);
+  }
+  if (
+    jackpotState.entries.find(function (entry) {
+      return entry.userId === ctx.userId;
+    })
+  ) {
+    return ctx.fail("Du bist bereits im Jackpot! Warte auf die Ziehung.");
+  }
+  await removeBalance(ctx.userId, ctx.bet, "Casino Jackpot");
+  console.log(`<@${ctx.userId}> hat den Jackpot mit ${ctx.bet} betreten.`);
+  jackpotState.entries.push({
+    userId: ctx.userId,
+    username: ctx.username,
+    betAmount: ctx.bet,
+  });
+  jackpotState.totalPool += ctx.bet;
+  const casinoChannel = ctx.guild.channels.cache.get(config.channels.casino);
+  if (!jackpotState.countdownTimer) {
+    jackpotState.countdownEndTime = Date.now() + 5 * 60 * 1000;
+    jackpotState.countdownTimer = setTimeout(function () {
+      runJackpotDraw(casinoChannel);
+    }, 5 * 60 * 1000);
+  }
+  const stamp = `<t:${Math.floor(jackpotState.countdownEndTime / 1000)}:R>`;
+  if (jackpotState.entries.length === 1) {
+    jackpotState.announceMessage = await casinoChannel.send({
+      embeds: [buildJackpotEmbed(`Ziehung ${stamp}`)],
+    });
+  } else if (jackpotState.announceMessage) {
+    await jackpotState.announceMessage
+      .edit({ embeds: [buildJackpotEmbed(`Ziehung ${stamp}`)] })
+      .catch(noop);
+  }
+  if (!ctx.slash) return;
+  const chance = ((ctx.bet / jackpotState.totalPool) * 100).toFixed(1);
+  return ctx.reply({
+    content: `Du bist dem Jackpot beigetreten! Einsatz: **${ctx.bet} Kekse** (${chance}% Chance)\nPool: **${jackpotState.totalPool} Kekse**\nZiehung findet ${stamp} statt.`,
+    flags: [MessageFlags.Ephemeral],
+  });
+}
+const CASINO_HANDLERS = {
+  roulette: playRouletteGame,
+  coinflip: playCoinflipGame,
+  jackpot: playJackpotGame,
+  crash: playCrashGame,
+  highlow: playHighLowGame,
+  blackjack: playBlackjackGame,
+  slot: playSlotGame,
+};
+async function runCasinoGame(game, ctx) {
+  const accountError = await getAccountError(ctx.member);
+  if (accountError) return ctx.fail(accountError);
+  if (ctx.channelId !== config.channels.casino) {
+    return ctx.fail(
+      `Das Casino ist nur in <#${config.channels.casino}> nutzbar.`,
+    );
+  }
+  const handler = lookupKey(CASINO_HANDLERS, game);
+  if (!handler) {
+    const names = CASINO_GAMES.map(function (name) {
+      return "`" + name + "`";
+    }).join(", ");
+    return ctx.fail(`Unbekanntes Spiel. Verfügbare Spiele: ${names}`);
+  }
+  if (!Number.isInteger(ctx.bet) || ctx.bet <= 0) {
+    return ctx.fail(
+      ctx.slash
+        ? "Bitte gib einen gültigen Einsatz über 0 an."
+        : `Nutzung: \`${CASINO_USAGE[game]}\``,
+    );
+  }
+  const data = await getEcoData(ctx.userId);
+  if (ctx.bet > (data.balance || 0)) {
+    return ctx.fail("Du hast nicht genug Kekse für diesen Einsatz.");
+  }
+  console.log(`Reply ${ctx.username}: [${game}]`);
+  try {
+    return await handler(ctx);
+  } catch (error) {
+    console.error(`Casino (${game}) fehlgeschlagen:`, error);
+    return ctx.fail(
+      "Beim Spiel ist ein Fehler aufgetreten. Bitte versuche es erneut oder erstelle ein Ticket.",
+    );
+  }
+}
+function createTextCasinoContext(msg, args) {
+  function reply(payload) {
+    return msg.reply(payload);
+  }
+  return {
+    userId: msg.author.id,
+    username: msg.author.username,
+    member: msg.member,
+    guild: msg.guild,
+    channelId: msg.channelId,
+    slash: false,
+    bet: parseInt(args[2], 10),
+    option: args[3],
+    reply,
+    replyMessage: reply,
+    fail: function (text) {
+      return denyReply(msg, text);
+    },
+  };
+}
+function runTextCasino(msg, args) {
+  const name = args[1] ? args[1].toLowerCase() : "";
+  const game = name === "hl" ? "highlow" : name;
+  return runCasinoGame(game, createTextCasinoContext(msg, args));
+}
+function createSlashCasinoContext(interaction) {
+  return {
+    userId: interaction.user.id,
+    username: interaction.user.username,
+    member: interaction.member,
+    guild: interaction.guild,
+    channelId: interaction.channelId,
+    slash: true,
+    bet: interaction.options.getInteger("einsatz"),
+    option:
+      interaction.options.getString("typ") ||
+      interaction.options.getString("seite"),
+    reply: function (payload) {
+      return interaction.reply(payload);
+    },
+    replyMessage: async function (payload) {
+      await interaction.reply(payload);
+      return interaction.fetchReply();
+    },
+    fail: function (text) {
+      const payload = { content: text, flags: [MessageFlags.Ephemeral] };
+      if (interaction.replied || interaction.deferred) {
+        return interaction.followUp(payload).catch(noop);
+      }
+      return interaction.reply(payload).catch(noop);
+    },
+  };
+}
+function runSlashCasino(interaction) {
+  return runCasinoGame(
+    interaction.commandName,
+    createSlashCasinoContext(interaction),
+  );
+}
+async function buildLeaderboardEmbed() {
+  const StorageModel = mongoose.model("BotStorage");
+  const sorted = await StorageModel.find(
+    { namespace: "economy", key: /^\d+$/, "value.balance": { $gt: 0 } },
+    { key: 1, "value.balance": 1 },
+  )
+    .sort({ "value.balance": -1 })
+    .limit(5)
+    .lean();
+  return new EmbedBuilder()
+    .setTitle(":trophy: Top 5 Balance")
+    .setColor(EMBED_COLOR)
+    .setDescription(
+      sorted
+        .map(function (doc, i) {
+          return `**${i + 1}.** <@${doc.key}> • ${doc.value.balance.toLocaleString("de-DE")} Kekse`;
+        })
+        .join("\n") || "Keine Daten",
+    )
+    .setFooter({ text: "Kekse Clan" })
+    .setTimestamp();
+}
+function buildTopEmbed() {
+  const sorted = Object.entries(countingData.scoreboard || {})
+    .sort(function (a, b) {
+      return b[1] - a[1];
+    })
+    .slice(0, 10);
+  return new EmbedBuilder()
+    .setTitle(":trophy: Top 10 Counter")
+    .setDescription(
+      sorted
+        .map(function ([id, score], i) {
+          return `${i + 1}. <@${id}> • ${score}`;
+        })
+        .join("\n") || "Keine Daten",
+    )
+    .setColor(EMBED_COLOR)
+    .setFooter({ text: "Kekse Clan" });
+}
+function buildBankHelpEmbed(slash) {
+  const prefix = slash ? "/bank" : "!bank";
+  const fields = [
+    {
+      name: `\`${prefix} create\``,
+      value: "Erstelle ein Bankkonto (Erfordert Minecraft-Namen).",
+    },
+    {
+      name: slash ? "`/bank status`" : "`!bank`",
+      value: slash
+        ? "Zeigt dir deinen Kontostand (privat für dich)."
+        : "Zeigt dir deinen Kontostand.",
+    },
+    {
+      name: `\`${prefix} pay\``,
+      value: "Überweise x Kekse an eine andere Person.",
+    },
+  ];
+  if (!slash) {
+    fields.push({
+      name: "`!bank payall`",
+      value: "Überweise x Kekse an alle Personen.",
+    });
+  }
+  return new EmbedBuilder()
+    .setTitle(":bank: Bank-System Hilfe")
+    .setColor(EMBED_COLOR)
+    .setDescription("Hier findest du alle verfügbaren Bank-Befehle:")
+    .addFields(fields);
+}
 export async function initEconomySystem(client) {
   client.on("messageCreate", function (msg) {
     if (msg.author.bot || !msg.member || !msg.content.startsWith("!")) return;
@@ -2978,27 +3373,7 @@ export async function initEconomySystem(client) {
     const command = args[0].toLowerCase();
     const subCommand = args[1]?.toLowerCase();
     if (command === "!leaderboard") {
-      const StorageModel = mongoose.model("BotStorage");
-      const sorted = await StorageModel.find(
-        { namespace: "economy", key: /^\d+$/, "value.balance": { $gt: 0 } },
-        { key: 1, "value.balance": 1 },
-      )
-        .sort({ "value.balance": -1 })
-        .limit(5)
-        .lean();
-      const embed = new EmbedBuilder()
-        .setTitle(":trophy: Top 5 Balance")
-        .setColor(EMBED_COLOR)
-        .setDescription(
-          sorted
-            .map(
-              (doc, i) =>
-                `**${i + 1}.** <@${doc.key}> • ${doc.value.balance.toLocaleString("de-DE")} Kekse`,
-            )
-            .join("\n") || "Keine Daten",
-        )
-        .setFooter({ text: "Kekse Clan" })
-        .setTimestamp();
+      const embed = await buildLeaderboardEmbed();
       console.log(`<@${msg.author.id}> hat !leaderboard genutzt`);
       console.log(`Reply ${msg.author.username}: [leaderboard]`);
       return msg.reply({ embeds: [embed] });
@@ -3558,598 +3933,7 @@ export async function initEconomySystem(client) {
       });
     }
     if (command === "!casino") {
-      const hasEcoRole = msg.member.roles.cache.has(config.roles.economy);
-      if (!hasEcoRole) {
-        console.log(
-          `Reply ${msg.author.username}: Du benötigst ein registriertes Bankkonto um diese Funktion nutzen zu können. ("!bank create")`,
-        );
-        return msg.reply({
-          content:
-            ACCOUNT_REQUIRED_TEXT,
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-      if (msg.channelId !== config.channels.casino) {
-        console.log(
-          `Reply ${msg.author.username}: Das Casino ist nur in #Casino nutzbar.`,
-        );
-        return msg.reply({
-          content: `Das Casino ist nur in <#${config.channels.casino}> nutzbar.`,
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-      const userData = await getEcoData(msg.author.id);
-      if (userData.blocked) {
-        console.log(`Reply ${msg.author.username}: Dein Konto ist gesperrt.`);
-        return msg.reply({
-          content: ACCOUNT_BLOCKED_TEXT,
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-      if (subCommand === "roulette") {
-        const betAmount = parseInt(args[2]);
-        const betType = args[3]?.toLowerCase();
-        if (isNaN(betAmount) || betAmount <= 0) {
-          console.log(
-            `Reply ${msg.author.username}: Nutzung: "!casino roulette <Einsatz> <red|black|even|odd|0-36>"`,
-          );
-          return msg.reply({
-            content:
-              "Nutzung: `!casino roulette <Einsatz> <red|black|even|odd|0-36>`",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        if (!betType) {
-          console.log(
-            `Reply ${msg.author.username}: Bitte gib eine Wettart an: "red", "black", "even", "odd", eine Zahl "0"-"36"`,
-          );
-          return msg.reply({
-            content:
-              "Bitte gib eine Wettart an: `red`, `black`, `even`, `odd`, eine Zahl `0`-`36`.",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        if (betAmount > (userData.balance || 0)) {
-          console.log(
-            `Reply ${msg.author.username}: Du hast nicht genug Kekse.`,
-          );
-          return msg.reply({
-            content: "Du hast nicht genug Kekse für diesen Einsatz.",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        const redNumbers = new Set([
-          1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36,
-        ]);
-        const spin = Math.floor(Math.random() * 37);
-        const spinColor =
-          spin === 0 ? "green" : redNumbers.has(spin) ? "red" : "black";
-        const spinEmoji =
-          spin === 0
-            ? ":green_circle:"
-            : spinColor === "red"
-              ? ":red_circle:"
-              : ":black_circle:";
-        let won = false;
-        let payout = 0;
-        let betDesc = betType;
-        const numBet = /^\d+$/.test(betType) ? parseInt(betType) : NaN;
-        if (!isNaN(numBet) && numBet >= 0 && numBet <= 36) {
-          won = spin === numBet;
-          payout = won ? betAmount * 35 : -betAmount;
-          betDesc = `Zahl ${numBet}`;
-        } else if (betType === "red") {
-          won = spinColor === "red";
-          payout = won ? betAmount : -betAmount;
-          betDesc = ":red_circle: Rot";
-        } else if (betType === "black") {
-          won = spinColor === "black";
-          payout = won ? betAmount : -betAmount;
-          betDesc = ":black_circle: Schwarz";
-        } else if (betType === "even") {
-          won = spin !== 0 && spin % 2 === 0;
-          payout = won ? betAmount : -betAmount;
-          betDesc = "Gerade";
-        } else if (betType === "odd") {
-          won = spin % 2 !== 0;
-          payout = won ? betAmount : -betAmount;
-          betDesc = "Ungerade";
-        } else if (betType === "1-18") {
-          won = spin >= 1 && spin <= 18;
-          payout = won ? betAmount : -betAmount;
-          betDesc = "1-18";
-        } else if (betType === "19-36") {
-          won = spin >= 19 && spin <= 36;
-          payout = won ? betAmount : -betAmount;
-          betDesc = "19-36";
-        } else {
-          console.log(
-            `Reply ${msg.author.username}: Ungültige Angabe. Nutze: "red", "black", "even", "odd", eine Zahl (0-36).`,
-          );
-          return msg.reply({
-            content:
-              "Ungültige Angabe. Nutze: `red`, `black`, `even`, `odd`, eine Zahl (0-36).",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        userData.balance = (userData.balance || 0) + payout;
-        await logTransaction(
-          msg.author.id,
-          payout,
-          payout >= 0 ? "plus" : "minus",
-          "Casino Roulette",
-        );
-        await setEcoData(msg.author.id, userData);
-        const roulEmbed = casinoEmbed({
-          title: "Roulette",
-          bet: betAmount,
-          headline: `**${spinEmoji} ${spin}**`,
-          detail: `Deine Wette: ${betDesc}`,
-          ...casinoResult(payout),
-          balance: userData.balance,
-        });
-        console.log(`Reply ${msg.author.username}: [roulette]`);
-        console.log(
-          `<@${msg.author.id}> hat im Roulette ${payout > 0 ? payout : -payout} Kekse ${payout > 0 ? `gewonnen` : `verloren`}.`,
-        );
-        return msg.reply({ embeds: [roulEmbed] });
-      }
-      if (subCommand === "coinflip") {
-        const betAmount = parseInt(args[2]);
-        const choice = args[3]?.toLowerCase();
-        if (isNaN(betAmount) || betAmount <= 0) {
-          console.log(
-            `Reply ${msg.author.username}: Nutzung: "!casino coinlip <Einsatz> <heads|tails>"`,
-          );
-          return msg.reply({
-            content: "Nutzung: `!casino coinflip <Einsatz> <heads|tails>`",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        if (choice !== "heads" && choice !== "tails") {
-          console.log(
-            `Reply ${msg.author.username}: Bitte wähle "heads" (Kopf) oder "tails" (Zahl).`,
-          );
-          return msg.reply({
-            content: "Bitte wähle `heads` (Kopf) oder `tails` (Zahl).",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        if (betAmount > (userData.balance || 0)) {
-          console.log(
-            `Reply ${msg.author.username}: Du hast nicht genug Kekse.`,
-          );
-          return msg.reply({
-            content: "Du hast nicht genug Kekse.",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        const flip = Math.random() < 0.5 ? "heads" : "tails";
-        const won = flip === choice;
-        userData.balance =
-          (userData.balance || 0) + (won ? betAmount : -betAmount);
-        console.log(
-          `<@${msg.author.id}> hat im Coinflip ` +
-          betAmount +
-          ` Kekse ` +
-          (won ? `gewonnen` : `verloren`) +
-          `.`,
-        );
-        await logTransaction(
-          msg.author.id,
-          betAmount,
-          won ? "plus" : "minus",
-          "Casino Coinflip",
-        );
-        await setEcoData(msg.author.id, userData);
-        const cfEmbed = casinoEmbed({
-          title: "Coinflip",
-          bet: betAmount,
-          headline: `**${flip === "heads" ? "Kopf (Heads)" : "Zahl (Tails)"}**`,
-          detail: `Du hast auf ${choice === "heads" ? "Kopf" : "Zahl"} gesetzt.`,
-          ...casinoResult(won ? betAmount : -betAmount),
-          balance: userData.balance,
-        });
-        console.log(`Reply ${msg.author.username}: [coinflip]`);
-        return msg.reply({ embeds: [cfEmbed] });
-      }
-      if (subCommand === "jackpot") {
-        const betAmount = parseInt(args[2]);
-        if (isNaN(betAmount) || betAmount <= 0) {
-          console.log(
-            `Reply ${msg.author.username}: Nutzung: "!casino jackpot <Einsatz>"`,
-          );
-          return msg.reply({
-            content: "Nutzung: `!casino jackpot <Einsatz>`",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        if (jackpotState.entries.length === 0 && isJackpotLocked()) {
-          console.log(`Reply ${msg.author.username}: ${JACKPOT_LOCK_TEXT}`);
-          return msg.reply({
-            content: JACKPOT_LOCK_TEXT,
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        if (betAmount > (userData.balance || 0)) {
-          console.log(
-            `Reply ${msg.author.username}: Du hast nicht genug Kekse.`,
-          );
-          return msg.reply({
-            content: "Du hast nicht genug Kekse.",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        if (jackpotState.entries.find((e) => e.userId === msg.author.id)) {
-          console.log(
-            `Reply ${msg.author.username}: Du bist bereits im Jackpot! Warte auf die Ziehung.`,
-          );
-          return msg.reply({
-            content: "Du bist bereits im Jackpot! Warte auf die Ziehung.",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        userData.balance -= betAmount;
-        await logTransaction(
-          msg.author.id,
-          betAmount,
-          "minus",
-          "Casino Jackpot",
-        );
-        console.log(
-          `<@${msg.author.id}> hat den Jackpot mit ${betAmount} betreten.`,
-        );
-        await setEcoData(msg.author.id, userData);
-        jackpotState.entries.push({
-          userId: msg.author.id,
-          username: msg.author.username,
-          betAmount,
-        });
-        jackpotState.totalPool += betAmount;
-        if (jackpotState.entries.length === 1) {
-          const jMsg = await msg.channel.send({
-            embeds: [buildJackpotEmbed("Warte auf weitere Teilnehmer…")],
-          });
-          console.log(`Reply ${msg.author.username}: [jackpot]`);
-          jackpotState.announceMessage = jMsg;
-        }
-        if (jackpotState.announceMessage) {
-          const extra = jackpotState.countdownEndTime
-            ? `Ziehung <t:${Math.floor(jackpotState.countdownEndTime / 1000)}:R>`
-            : "";
-          await jackpotState.announceMessage
-            .edit({ embeds: [buildJackpotEmbed(extra)] })
-            .catch(noop);
-        }
-        if (!jackpotState.countdownTimer) {
-          const drawTime = Date.now() + 5 * 60 * 1000;
-          jackpotState.countdownEndTime = drawTime;
-          if (jackpotState.announceMessage) {
-            await jackpotState.announceMessage
-              .edit({
-                embeds: [
-                  buildJackpotEmbed(
-                    `Ziehung <t:${Math.floor(drawTime / 1000)}:R>`,
-                  ),
-                ],
-              })
-              .catch(noop);
-          }
-          jackpotState.countdownTimer = setTimeout(
-            () => runJackpotDraw(msg.channel),
-            5 * 60 * 1000,
-          );
-        }
-        return;
-      }
-      if (subCommand === "crash") {
-        const betAmount = parseInt(args[2]);
-        if (isNaN(betAmount) || betAmount <= 0) {
-          console.log(
-            `Reply ${msg.author.username}: Nutzung: "!casino crash <Einsatz>"`,
-          );
-          return msg.reply({
-            content: "Nutzung: `!casino crash <Einsatz>`",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        if (betAmount > (userData.balance || 0)) {
-          console.log(
-            `Reply ${msg.author.username}: Du hast nicht genug Kekse.`,
-          );
-          return msg.reply({
-            content: "Du hast nicht genug Kekse.",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        if (crashGames.has(msg.author.id)) {
-          console.log(
-            `Reply ${msg.author.username}: Du hast bereits ein aktives Crash-Spiel!`,
-          );
-          return msg.reply({
-            content: "Du hast bereits ein aktives Crash-Spiel!",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        userData.balance -= betAmount;
-        console.log(`<@${msg.author.id}> hat einen Crash gestartet.`);
-        await logTransaction(msg.author.id, betAmount, "minus", "Casino Crash");
-        await setEcoData(msg.author.id, userData);
-        const crashPoint = parseFloat(
-          Math.max(1.01, 0.97 / (1 - Math.random())).toFixed(2),
-        );
-        let multiplier = 1.0;
-        let intervalHandle = null;
-        const cashoutRow = () =>
-          new ActionRowBuilder().addComponents(
-            new ButtonBuilder()
-              .setCustomId(`crash_cashout_${msg.author.id}`)
-              .setLabel(
-                `Cash Out (${Math.floor(betAmount * multiplier)} Kekse)`,
-              )
-              .setStyle(ButtonStyle.Success),
-          );
-        const crashEmbed = (crashed = false, cashedAt = null) => {
-          if (crashed)
-            return new EmbedBuilder()
-              .setTitle("CRASH!")
-              .setDescription(
-                `Gecrasht bei **${crashPoint.toFixed(2)}x**!\n\nEinsatz: **${betAmount} Kekse** - **Verloren!**\nNeuer Kontostand: **${userData.balance} Kekse**`,
-              )
-              .setColor(0x333333);
-          if (cashedAt !== null) {
-            const win = Math.floor(betAmount * cashedAt);
-            return new EmbedBuilder()
-              .setTitle("Cash Out!")
-              .setDescription(
-                `Ausgecasht bei **${cashedAt.toFixed(2)}x**!\n\nGewinn: **+${win - betAmount} Kekse**\nNeuer Kontostand: **${userData.balance} Kekse**`,
-              )
-              .setColor(0x333333);
-          }
-          return new EmbedBuilder()
-            .setTitle("Crash")
-            .setDescription(
-              `**${multiplier.toFixed(2)}x** - Steigt noch…\n\nEinsatz: **${betAmount} Kekse**\nMöglicher Gewinn: **${Math.floor(betAmount * multiplier)} Kekse**\n\nDrücke **Cash Out** vor dem Crash!`,
-            )
-            .setColor(EMBED_COLOR);
-        };
-        console.log(`Reply ${msg.author.username}: [crash]`);
-        const gameMsg = await msg.reply({
-          embeds: [crashEmbed()],
-          components: [cashoutRow()],
-        });
-        crashGames.set(msg.author.id, {
-          betAmount,
-          crashPoint,
-          cashedOut: false,
-          cashedAtMultiplier: null,
-        });
-        const collector = gameMsg.createMessageComponentCollector({
-          filter: (i) =>
-            i.user.id === msg.author.id &&
-            i.customId === `crash_cashout_${msg.author.id}`,
-          componentType: ComponentType.Button,
-          time: 120000,
-        });
-        collector.on("collect", async (interaction) => {
-          const game = crashGames.get(msg.author.id);
-          if (!game || game.cashedOut) {
-            await interaction
-              .reply({
-                content: "Zu spät - das Spiel ist bereits beendet!",
-                flags: [MessageFlags.Ephemeral],
-              })
-              .catch(noop);
-            return;
-          }
-          game.cashedOut = true;
-          game.cashedAtMultiplier = multiplier;
-          if (intervalHandle) clearInterval(intervalHandle);
-          crashGames.delete(msg.author.id);
-          collector.stop("cashout");
-          const win = Math.floor(betAmount * game.cashedAtMultiplier);
-          const fresh = await getEcoData(msg.author.id);
-          fresh.balance = (fresh.balance || 0) + win;
-          userData.balance = fresh.balance;
-          console.log(
-            `<@${msg.author.id}> hat den Crash mit ${win} Keksen verlassen.`,
-          );
-          await logTransaction(msg.author.id, win, "plus", "Casino Crash");
-          await setEcoData(msg.author.id, fresh);
-          await interaction
-            .update({
-              embeds: [crashEmbed(false, game.cashedAtMultiplier)],
-              components: [],
-            })
-            .catch(noop);
-        });
-        intervalHandle = setInterval(async () => {
-          const game = crashGames.get(msg.author.id);
-          if (!game) {
-            clearInterval(intervalHandle);
-            return;
-          }
-          multiplier = parseFloat((multiplier + 0.2).toFixed(2));
-          if (multiplier >= game.crashPoint) {
-            clearInterval(intervalHandle);
-            crashGames.delete(msg.author.id);
-            collector.stop("crashed");
-            console.log(`Crash beendet.`);
-            await gameMsg
-              .edit({ embeds: [crashEmbed(true)], components: [] })
-              .catch(noop);
-            return;
-          }
-          await gameMsg
-            .edit({ embeds: [crashEmbed()], components: [cashoutRow()] })
-            .catch(noop);
-        }, 1500);
-        collector.on("end", async (collected, reason) => {
-          if (reason === "time") {
-            clearInterval(intervalHandle);
-            const game = crashGames.get(msg.author.id);
-            if (game && !game.cashedOut) {
-              crashGames.delete(msg.author.id);
-              await gameMsg
-                .edit({ embeds: [crashEmbed(true)], components: [] })
-                .catch(noop);
-            }
-          }
-        });
-        return;
-      }
-      if (subCommand === "highlow" || subCommand === "hl") {
-        const betAmount = args.map(Number).find((n) => !isNaN(n) && n > 0);
-        if (isNaN(betAmount) || betAmount <= 0) {
-          console.log(
-            `Reply ${msg.author.username}: Nutzung: "!casino highlow <Einsatz>"`,
-          );
-          return msg.reply({
-            content: "Nutzung: `!casino highlow <Einsatz>`",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        if (betAmount > (userData.balance || 0)) {
-          console.log(
-            `Reply ${msg.author.username}: Du hast nicht genug Kekse.`,
-          );
-          return msg.reply({
-            content: "Du hast nicht genug Kekse.",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        if (hlGames.has(msg.author.id)) {
-          console.log(
-            `Reply ${msg.author.username}: Du hast bereits ein aktives Higher/Lower-Spiel.`,
-          );
-          return msg.reply({
-            content: "Du hast bereits ein aktives Higher/Lower-Spiel!",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        const todayStr = new Date().toLocaleDateString("de-DE", {
-          timeZone: TIMEZONE,
-        });
-        if (userData.hl_cooldown_date !== todayStr) {
-          userData.hl_cooldown_date = todayStr;
-          userData.hl_today_count = 0;
-        }
-        if ((userData.hl_today_count || 0) >= 5) {
-          console.log(
-            `Reply ${msg.author.username}: Du hast dein Limit von 5 Higher/Lower-Spielen für heute bereits erreicht! Komm morgen wieder.`,
-          );
-          return msg.reply({
-            content:
-              "Du hast dein Limit von **5 Higher/Lower-Spielen** für heute bereits erreicht! Komm morgen wieder.",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        userData.hl_today_count = (userData.hl_today_count || 0) + 1;
-        userData.balance -= betAmount;
-        console.log(
-          `<@${msg.author.id}> hat ein Higher/Lower-Spiel gestartet.`,
-        );
-        await logTransaction(
-          msg.author.id,
-          betAmount,
-          "minus",
-          "Casino Higher Lower",
-        );
-        await setEcoData(msg.author.id, userData);
-        hlGames.set(msg.author.id, true);
-        console.log(`Reply ${msg.author.username}: [higher/lower]`);
-        await playHighLow(
-          msg.author.id,
-          betAmount,
-          userData.balance,
-          `Spiel ${userData.hl_today_count}/5 heute`,
-          (payload) => msg.reply(payload),
-        );
-        return;
-      }
-      if (subCommand === "slot") {
-        const betAmount = parseInt(args[2]);
-        if (isNaN(betAmount) || betAmount <= 0) {
-          console.log(
-            `Reply ${msg.author.username}: Nutzung: "!casino slot <Einsatz>"`,
-          );
-          return msg.reply({
-            content: "Nutzung: `!casino slot <Einsatz>`",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        if (betAmount > (userData.balance || 0)) {
-          console.log(
-            `Reply ${msg.author.username}: Du hast nicht genug Kekse.`,
-          );
-          return msg.reply({
-            content: "Du hast nicht genug Kekse.",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        const result = playSlot(betAmount);
-        userData.balance = (userData.balance || 0) + result.payout;
-        if (result.payout !== 0) {
-          logTransaction(
-            msg.author.id,
-            Math.abs(result.payout),
-            result.payout > 0 ? "plus" : "minus",
-            "Casino Slot",
-          );
-        }
-        await setEcoData(msg.author.id, userData);
-        console.log(
-          `<@${msg.author.id}> hat die Slotmaschine gespielt (${result.payout} Kekse).`,
-        );
-        console.log(`Reply ${msg.author.username}: [slot]`);
-        return msg.reply({
-          embeds: [buildSlotEmbed(result, betAmount, userData.balance)],
-        });
-      }
-      if (subCommand === "blackjack") {
-        const betAmount = parseInt(args[2]);
-        if (isNaN(betAmount) || betAmount <= 0) {
-          console.log(
-            `Reply ${msg.author.username}: Nutzung: "!casino blackjack <Einsatz>"`,
-          );
-          return msg.reply({
-            content: "Nutzung: `!casino blackjack <Einsatz>`",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        if (betAmount > (userData.balance || 0)) {
-          console.log(
-            `Reply ${msg.author.username}: Du hast nicht genug Kekse.`,
-          );
-          return msg.reply({
-            content: "Du hast nicht genug Kekse.",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        userData.balance -= betAmount;
-        await logTransaction(
-          msg.author.id,
-          betAmount,
-          "minus",
-          "Casino Blackjack",
-        );
-        await setEcoData(msg.author.id, userData);
-        console.log(`Reply ${msg.author.username}: [blackjack]`);
-        await playBlackjack(
-          msg.author.id,
-          betAmount,
-          userData.balance,
-          (payload) => msg.reply(payload),
-        );
-        return;
-      }
-      console.log(
-        `Reply ${msg.author.username}: Unbekanntes Spiel. Verfügbare Spiele: "roulette", "coinflip", "jackpot", "crash", "highlow", "blackjack", "slot"`,
-      );
-      return msg.reply({
-        content:
-          "Unbekanntes Spiel. Verfügbare Spiele: `roulette`, `coinflip`, `jackpot`, `crash`, `highlow`, `blackjack`, `slot`",
-      });
+      return runTextCasino(msg, args);
     }
     if (command === "!bank") {
       const hasEcoRole = msg.member.roles.cache.has(config.roles.economy);
@@ -4254,33 +4038,8 @@ export async function initEconomySystem(client) {
         return;
       }
       if (subCommand === "help") {
-        const helpEmbed = new EmbedBuilder()
-          .setTitle(":bank: Bank-System Hilfe")
-          .setColor(EMBED_COLOR)
-          .setDescription("Hier findest du alle verfügbaren Bank-Befehle:")
-          .addFields(
-            {
-              name: "`!bank create`",
-              value: "Erstelle ein Bankkonto (Erfordert Minecraft-Namen).",
-            },
-            {
-              name: "`!bank`",
-              value: "Zeigt dir deinen Kontostand.",
-            },
-            {
-              name: "`!bank pay`",
-              value: "Überweise x Kekse an eine andere Person.",
-            },
-            {
-              name: "`!bank payall`",
-              value: "Überweise x Kekse an alle Personen.",
-            },
-          );
         console.log(`Reply ${msg.author.username}: [Bank help]`);
-        return msg.reply({
-          embeds: [helpEmbed],
-          flags: [MessageFlags.Ephemeral],
-        });
+        return msg.reply({ embeds: [buildBankHelpEmbed(false)] });
       }
 if (subCommand === "pay") {
   let targetArg = args[2];
@@ -6365,19 +6124,8 @@ export async function initCounting(client) {
     if (msg.author.bot) return;
     if (msg.channel.id !== config.channels.counting) return;
     if (!syncMode && msg.content === "!top") {
-      const sorted = Object.entries(countingData.scoreboard || {})
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 10);
-      const embed = new EmbedBuilder()
-        .setTitle(":trophy: Top 10 Counter")
-        .setDescription(
-          sorted.map(([id, s], i) => `${i + 1}. <@${id}> • ${s}`).join("\n") ||
-          "Keine Daten",
-        )
-        .setColor(EMBED_COLOR)
-        .setFooter({ text: "Kekse Clan" });
       console.log(`Reply ${msg.author.username}: [top]`);
-      await msg.reply({ embeds: [embed] }).catch(noop);
+      await msg.reply({ embeds: [buildTopEmbed()] }).catch(noop);
       return;
     }
     if (!syncMode && msg.content === "!highscore") {
@@ -13409,28 +13157,7 @@ async function handleSlashCommand(interaction) {
     }
   };
   if (commandName === "leaderboard") {
-    const StorageModel = mongoose.model("BotStorage");
-    const sorted = await StorageModel.find(
-      { namespace: "economy", key: /^\d+$/, "value.balance": { $gt: 0 } },
-      { key: 1, "value.balance": 1 },
-    )
-      .sort({ "value.balance": -1 })
-      .limit(5)
-      .lean();
-    const embed = new EmbedBuilder()
-      .setTitle("🏆 Top 5 Balance")
-      .setColor(EMBED_COLOR)
-      .setDescription(
-        sorted
-          .map(
-            (doc, i) =>
-              `**${i + 1}.** <@${doc.key}> • ${doc.value.balance.toLocaleString("de-DE")} Kekse`,
-          )
-          .join("\n") || "Keine Daten",
-      )
-      .setFooter({ text: "Kekse Clan" })
-      .setTimestamp();
-    return interaction.reply({ embeds: [embed] });
+    return interaction.reply({ embeds: [await buildLeaderboardEmbed()] });
   }
   if (commandName === "steal") {
     const result = await performSteal(guild, member);
@@ -13673,7 +13400,7 @@ async function handleSlashCommand(interaction) {
       participants: [],
     };
     const embed = new EmbedBuilder()
-      .setTitle(`🎁 Giveaway: ${price}`)
+      .setTitle(`:gift: Giveaway: ${price}`)
       .setDescription(buildDescription(giveawayData, 0))
       .setColor(EMBED_COLOR);
     const row = new ActionRowBuilder().addComponents(
@@ -13749,18 +13476,7 @@ async function handleSlashCommand(interaction) {
     return handleModerationSlash(interaction);
   }
   if (commandName === "top") {
-    const sorted = Object.entries(countingData.scoreboard || {})
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 10);
-    const embed = new EmbedBuilder()
-      .setTitle(":trophy: Top 10 Counter")
-      .setDescription(
-        sorted.map(([id, s], i) => `${i + 1}. <@${id}> • ${s}`).join("\n") ||
-        "Keine Daten",
-      )
-      .setColor(EMBED_COLOR)
-      .setFooter({ text: "Kekse Clan" });
-    await interaction.reply({ embeds: [embed] });
+    await interaction.reply({ embeds: [buildTopEmbed()] });
     console.log(`<@${user.id}> hat die "top"-Funktion genutzt`);
   }
   if (commandName === "set-number") {
@@ -13818,264 +13534,8 @@ async function handleSlashCommand(interaction) {
       .setColor(EMBED_COLOR);
     return interaction.reply({ embeds: [listEmbed] });
   }
-  if (
-    [
-      "roulette",
-      "coinflip",
-      "jackpot",
-      "crash",
-      "highlow",
-      "blackjack",
-      "slot",
-    ].includes(commandName)
-  ) {
-    const hasEcoRole = member.roles.cache.has(config.roles.economy);
-    if (!hasEcoRole) {
-      return interaction.reply({
-        content:
-          "Du benötigst ein Bankkonto, um am Casino teilzunehmen. Nutze `/bank create`.",
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
-    if (channelId !== config.channels.casino) {
-      return interaction.reply({
-        content: `Das Casino ist nur in <#${config.channels.casino}> nutzbar.`,
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
-    const userData = await getEcoData(user.id);
-    if (userData.blocked) {
-      return interaction.reply({
-        content: "Dein Konto ist gesperrt. Bitte wende dich an den Support.",
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
-    const betAmount = options.getInteger("einsatz");
-    if (betAmount <= 0) {
-      return interaction.reply({
-        content: "Bitte gib einen gültigen Einsatz über 0 an.",
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
-    if (betAmount > (userData.balance || 0)) {
-      return interaction.reply({
-        content: "Du hast nicht genug Kekse für diesen Einsatz.",
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
-    if (commandName === "roulette") {
-      const betType = options.getString("typ").toLowerCase();
-      const redNumbers = new Set([
-        1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36,
-      ]);
-      const spin = Math.floor(Math.random() * 37);
-      const spinColor =
-        spin === 0 ? "green" : redNumbers.has(spin) ? "red" : "black";
-      const spinEmoji = spin === 0 ? "🟢" : spinColor === "red" ? "🔴" : "⚫";
-      let won = false;
-      let payout = 0;
-      let betDesc = betType;
-      const numBet = /^\d+$/.test(betType) ? parseInt(betType) : NaN;
-      if (!isNaN(numBet) && numBet >= 0 && numBet <= 36) {
-        won = spin === numBet;
-        payout = won ? betAmount * 35 : -betAmount;
-        betDesc = `Zahl ${numBet}`;
-      } else if (betType === "red") {
-        won = spinColor === "red";
-        payout = won ? betAmount : -betAmount;
-        betDesc = "🔴 Rot";
-      } else if (betType === "black") {
-        won = spinColor === "black";
-        payout = won ? betAmount : -betAmount;
-        betDesc = "⚫ Schwarz";
-      } else if (betType === "even") {
-        won = spin !== 0 && spin % 2 === 0;
-        payout = won ? betAmount : -betAmount;
-        betDesc = "Gerade";
-      } else if (betType === "odd") {
-        won = spin % 2 !== 0;
-        payout = won ? betAmount : -betAmount;
-        betDesc = "Ungerade";
-      } else if (betType === "1-18") {
-        won = spin >= 1 && spin <= 18;
-        payout = won ? betAmount : -betAmount;
-        betDesc = "1-18";
-      } else if (betType === "19-36") {
-        won = spin >= 19 && spin <= 36;
-        payout = won ? betAmount : -betAmount;
-        betDesc = "19-36";
-      } else {
-        return interaction.reply({
-          content:
-            "Ungültige Wettart. Nutze: `red`, `black`, `even`, `odd`, eine Zahl (0–36), `1-18` oder `19-36`.",
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-      userData.balance = (userData.balance || 0) + payout;
-      await logTransaction(
-        user.id,
-        payout,
-        payout >= 0 ? "plus" : "minus",
-        "Casino Roulette",
-      );
-      await setEcoData(user.id, userData);
-      const roulEmbed = casinoEmbed({
-        title: "Roulette",
-        bet: betAmount,
-        headline: `**${spinEmoji} ${spin}**`,
-        detail: `Deine Wette: ${betDesc}`,
-        ...casinoResult(payout),
-        balance: userData.balance,
-      });
-      return interaction.reply({ embeds: [roulEmbed] });
-    }
-    if (commandName === "coinflip") {
-      const choice = options.getString("seite");
-      const flip = Math.random() < 0.5 ? "heads" : "tails";
-      const won = flip === choice;
-      userData.balance =
-        (userData.balance || 0) + (won ? betAmount : -betAmount);
-      await logTransaction(
-        user.id,
-        betAmount,
-        won ? "plus" : "minus",
-        "Casino Coinflip",
-      );
-      await setEcoData(user.id, userData);
-      const cfEmbed = casinoEmbed({
-        title: "Coinflip",
-        bet: betAmount,
-        headline: `**${flip === "heads" ? "Kopf (Heads)" : "Zahl (Tails)"}**`,
-        detail: `Du hast auf ${choice === "heads" ? "Kopf" : "Zahl"} gesetzt.`,
-        ...casinoResult(won ? betAmount : -betAmount),
-        balance: userData.balance,
-      });
-      return interaction.reply({ embeds: [cfEmbed] });
-    }
-    if (commandName === "jackpot") {
-      if (jackpotState.entries.length === 0 && isJackpotLocked()) {
-        return interaction.reply({
-          content: JACKPOT_LOCK_TEXT,
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-      if (jackpotState.entries.find((e) => e.userId === user.id)) {
-        return interaction.reply({
-          content: "Du bist bereits im Jackpot! Warte auf die Ziehung.",
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-      userData.balance -= betAmount;
-      await logTransaction(user.id, betAmount, "minus", "Casino Jackpot");
-      await setEcoData(user.id, userData);
-      jackpotState.entries.push({
-        userId: user.id,
-        username: user.username,
-        betAmount,
-      });
-      jackpotState.totalPool += betAmount;
-      const casinoChannel = guild.channels.cache.get(config.channels.casino);
-      if (!jackpotState.countdownTimer) {
-        const drawTime = Date.now() + 5 * 60 * 1000;
-        jackpotState.countdownEndTime = drawTime;
-        jackpotState.countdownTimer = setTimeout(
-          () => runJackpotDraw(casinoChannel),
-          5 * 60 * 1000,
-        );
-      }
-      const timestamp = `<t:${Math.floor(jackpotState.countdownEndTime / 1000)}:R>`;
-      const extraText = `Ziehung ${timestamp}`;
-      if (jackpotState.entries.length === 1) {
-        const jMsg = await casinoChannel.send({
-          embeds: [buildJackpotEmbed(extraText)],
-        });
-        jackpotState.announceMessage = jMsg;
-      } else if (jackpotState.announceMessage) {
-        await jackpotState.announceMessage
-          .edit({ embeds: [buildJackpotEmbed(extraText)] })
-          .catch(noop);
-      }
-      const userChance = ((betAmount / jackpotState.totalPool) * 100).toFixed(
-        1,
-      );
-      return interaction.reply({
-        content: `Du bist dem Jackpot beigetreten! Einsatz: **${betAmount} Kekse** (${userChance}% Chance)\nPool: **${jackpotState.totalPool} Kekse**\nZiehung findet ${timestamp} statt.`,
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
-    if (commandName === "highlow") {
-      if (hlGames.has(user.id)) {
-        return interaction.reply({
-          content: "Du hast bereits ein aktives Higher/Lower-Spiel!",
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-      const todayStr = new Date().toLocaleDateString("de-DE", {
-        timeZone: TIMEZONE,
-      });
-      if (userData.hl_cooldown_date !== todayStr) {
-        userData.hl_cooldown_date = todayStr;
-        userData.hl_today_count = 0;
-      }
-      if ((userData.hl_today_count || 0) >= 5) {
-        return interaction.reply({
-          content:
-            "Du hast dein Limit von **5 Higher/Lower-Spielen** für heute bereits erreicht! Komm morgen wieder.",
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-      userData.hl_today_count = (userData.hl_today_count || 0) + 1;
-      userData.balance -= betAmount;
-      await logTransaction(user.id, betAmount, "minus", "Casino Higher Lower");
-      await setEcoData(user.id, userData);
-      hlGames.set(user.id, true);
-      console.log(`Reply ${user.username}: [higher/lower]`);
-      await playHighLow(
-        user.id,
-        betAmount,
-        userData.balance,
-        `Spiel ${userData.hl_today_count}/5 heute`,
-        async (payload) => {
-          await interaction.reply(payload);
-          return interaction.fetchReply();
-        },
-      );
-      return;
-    }
-    if (commandName === "slot") {
-      const result = playSlot(betAmount);
-      userData.balance = (userData.balance || 0) + result.payout;
-      if (result.payout !== 0) {
-        logTransaction(
-          user.id,
-          Math.abs(result.payout),
-          result.payout > 0 ? "plus" : "minus",
-          "Casino Slot",
-        );
-      }
-      await setEcoData(user.id, userData);
-      console.log(
-        `<@${user.id}> hat die Slotmaschine gespielt (${result.payout} Kekse).`,
-      );
-      return interaction.reply({
-        embeds: [buildSlotEmbed(result, betAmount, userData.balance)],
-      });
-    }
-    if (commandName === "blackjack") {
-      userData.balance -= betAmount;
-      await logTransaction(user.id, betAmount, "minus", "Casino Blackjack");
-      await setEcoData(user.id, userData);
-      await playBlackjack(
-        user.id,
-        betAmount,
-        userData.balance,
-        async (payload) => {
-          await interaction.reply(payload);
-          return interaction.fetchReply();
-        },
-      );
-      return;
-    }
+  if (CASINO_GAMES.includes(commandName)) {
+    return runSlashCasino(interaction);
   }
   if (commandName === "bank") {
     const subCommand = options.getSubcommand();
@@ -14228,7 +13688,7 @@ async function handleSlashCommand(interaction) {
       }
       await user
         .send({
-          content: `Dein aktueller Kontostand beträgt: **${userData.balance || 0} Kekse** 🍪`,
+          content: `$1`,
         })
         .catch(noop);
       return interaction.reply({
