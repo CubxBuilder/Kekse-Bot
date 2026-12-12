@@ -6877,7 +6877,7 @@ export async function initGiveaway(client) {
         );
     }
     const price = positional[2];
-    const messageText = positional[3] || "Viel Glück 🍀";
+    const messageText = positional[3] || `Viel Glück 🍀`";
     const startTime = Date.now();
     const endTime = startTime + durationMs;
     const giveawayData = {
@@ -13637,7 +13637,8 @@ async function handleSlashCommand(interaction) {
     const channel = options.getChannel("kanal");
     const durationStr = options.getString("dauer");
     const price = options.getString("preis");
-    const messageText = options.getString("text") || "Viel Glück 🍀";
+    const rawText = options.getString("text") || "Viel Glück 🍀";
+    const messageText = rawText.replace(/\\n/g, "\n");
     const winnerCount = options.getInteger("gewinner") || 1;
     if (!channel.isTextBased()) {
       return interaction.reply({
