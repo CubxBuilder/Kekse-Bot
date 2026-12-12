@@ -863,13 +863,8 @@ export function initGoldenCookie(client) {
     if (goldCookieClaimed.has(messageId)) {
       return reject("Dieser goldene Keks wurde bereits eingesammelt.");
     }
-    const data = await getEcoData(userId);
-    if (!interaction.member.roles.cache.has(config.roles.economy)) {
-      return reject(
-        ACCOUNT_REQUIRED_TEXT,
-      );
-    }
-    if (data.blocked) return reject(ACCOUNT_BLOCKED_TEXT);
+    const accountError = await getAccountError(interaction.member);
+    if (accountError) return reject(accountError);
     if (goldCookieClaimed.has(messageId)) {
       return reject("Dieser goldene Keks wurde bereits eingesammelt.");
     }
@@ -967,16 +962,10 @@ function getDailyStatus(data) {
 async function claimDaily(member) {
   const userId = member.id;
 
-  if (!member.roles.cache.has(config.roles.economy)) {
-    return {
-      ok: false,
-      text: ACCOUNT_REQUIRED_TEXT,
-    };
-  }
+  const accountError = await getAccountError(member);
+  if (accountError) return { ok: false, text: accountError };
 
   const data = (await getEcoData(userId)) || {};
-
-  if (data.blocked) return { ok: false, text: ACCOUNT_BLOCKED_TEXT };
 
   const status = getDailyStatus(data);
 
@@ -1448,14 +1437,8 @@ export function initInventory(client) {
   client.on("messageCreate", async function (msg) {
     if (msg.author.bot || !msg.guild || !msg.member) return;
     if (!/^!inventory\s*$/i.test(msg.content)) return;
-    if (!msg.member.roles.cache.has(config.roles.economy)) {
-      return denyReply(
-        msg,
-        ACCOUNT_REQUIRED_TEXT,
-      );
-    }
-    const eco = await getEcoData(msg.author.id);
-    if (eco.blocked) return denyReply(msg, ACCOUNT_BLOCKED_TEXT);
+    const accountError = await getAccountError(msg.member);
+    if (accountError) return denyReply(msg, accountError);
     console.log(`<@${msg.author.id}> hat !inventory genutzt`);
     console.log(`Reply ${msg.author.username}: [inventory]`);
     await showInventory(msg.member, function (payload) {
@@ -1507,16 +1490,16 @@ const TRADE_MAX_MS = 15 * 60 * 1000;
 const TRADE_BLOCKED_ITEMS = [];
 const tradeSessions = new Map();
 async function getAccountError(member, name) {
-  if (!member.roles.cache.has(config.roles.economy)) {
+  if (!member || !member.roles.cache.has(config.roles.economy)) {
     return name
       ? `${name} hat kein registriertes Bankkonto.`
-      : "Du benötigst ein registriertes Bankkonto um diese Funktion nutzen zu können. (`!bank create`)";
+      : ACCOUNT_REQUIRED_TEXT;
   }
   const eco = await getEcoData(member.id);
   if (eco.blocked) {
     return name
       ? `Das Konto von ${name} ist gesperrt.`
-      : "Dein Konto ist gesperrt.";
+      : ACCOUNT_BLOCKED_TEXT;
   }
   return null;
 }
@@ -2228,12 +2211,8 @@ const LOCKED_SLASH_COMMANDS = [
 ];
 async function performSteal(guild, thiefMember) {
   const thiefId = thiefMember.id;
-  if (!thiefMember.roles.cache.has(config.roles.economy)) {
-    return {
-      ok: false,
-      text: ACCOUNT_REQUIRED_TEXT,
-    };
-  }
+  const accountError = await getAccountError(thiefMember);
+  if (accountError) return { ok: false, text: accountError };
   if (stealBusy.has(thiefId)) {
     return { ok: false, text: "Dein Diebstahl läuft bereits." };
   }
@@ -2243,12 +2222,6 @@ async function performSteal(guild, thiefMember) {
       timeZone: TIMEZONE,
     });
     const thiefCheck = await getEcoData(thiefId);
-    if (thiefCheck.blocked) {
-      return {
-        ok: false,
-        text: "Dein Konto ist gesperrt. Wende dich an den Support.",
-      };
-    }
     if (thiefCheck.lastSteal === today) {
       return {
         ok: false,
@@ -3366,12 +3339,8 @@ export async function initEconomySystem(client) {
       });
     }
     if (command === "!streak") {
-      if (!msg.member.roles.cache.has(config.roles.economy)) {
-        return denyReply(
-          msg,
-          ACCOUNT_REQUIRED_TEXT,
-        );
-      }
+      const accountError = await getAccountError(msg.member);
+      if (accountError) return denyReply(msg, accountError);
       const streakData = await getEcoData(msg.author.id);
       console.log(`Reply ${msg.author.username}: [streak]`);
       return msg.reply({ embeds: [buildStreakEmbed(msg.member, streakData)] });
@@ -5028,9 +4997,9 @@ export async function advent2026(client) {
     if (!interaction.guild) return;
     const userId = interaction.user.id;
     const member = await interaction.guild.members.fetch(userId).catch(returnNull);
-    if (!member || !member.roles.cache.has(config.roles.economy)) return interaction.reply({ content: "Du benötigst ein registriertes Kekse-Konto, um das Türchen zu öffnen.", flags: MessageFlags.Ephemeral });
+    const accountError = member ? await getAccountError(member) : ACCOUNT_REQUIRED_TEXT;
+    if (accountError) return interaction.reply({ content: accountError, flags: MessageFlags.Ephemeral });
     const eco = await getEcoData(userId);
-    if (!eco || eco.blocked) return interaction.reply({ content: "Dein Konto ist gesperrt oder nicht verfügbar.", flags: MessageFlags.Ephemeral });
     const key = `advent2026_${userId}`;
     const data = await dbGet("economy", key) || { claimed: {} };
     if (data.claimed?.[today]) return interaction.reply({ content: "Du hast das heutige Türchen bereits geöffnet.", flags: MessageFlags.Ephemeral });
