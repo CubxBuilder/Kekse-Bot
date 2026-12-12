@@ -6877,7 +6877,7 @@ export async function initGiveaway(client) {
         );
     }
     const price = positional[2];
-    const messageText = positional[3] || `Viel Glück 🍀`";
+    const messageText = positional[3] || "Viel Glück 🍀";
     const startTime = Date.now();
     const endTime = startTime + durationMs;
     const giveawayData = {
