@@ -2986,18 +2986,6 @@ const CASINO_USAGE = {
 const ROULETTE_RED = new Set([
   1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36,
 ]);
-function casinoEmbed(options) {
-  const lines = [options.headline];
-  if (options.detail) lines.push(options.detail);
-  lines.push("");
-  lines.push(`Einsatz: **${options.bet} Kekse**`);
-  lines.push(options.outcome);
-  lines.push(`Neuer Kontostand: **${options.balance} Kekse**`);
-  return new EmbedBuilder()
-    .setTitle(options.title)
-    .setDescription(lines.join("\n"))
-    .setColor(options.color);
-}
 async function applyCasinoDelta(userId, delta, description) {
   if (delta > 0) return addBalance(userId, delta, description);
   if (delta < 0) return removeBalance(userId, -delta, description);
