@@ -1509,6 +1509,41 @@ async function adjustBalance(userId, delta, description) {
   );
   return data.balance;
 }
+async function transferBalance(fromId, toId, amount, fromDescription, toDescription) {
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    throw new Error("Ungültiger Betrag");
+  }
+  if (fromId === toId) {
+    throw new Error("Absender und Empfänger sind identisch");
+  }
+  const from = await getEcoData(fromId);
+  const to = await getEcoData(toId);
+  if ((from.balance || 0) < amount) {
+    throw new Error("Nicht genügend Kekse");
+  }
+  from.balance = (from.balance || 0) - amount;
+  to.balance = (to.balance || 0) + amount;
+  await setEcoData(fromId, from);
+  try {
+    await setEcoData(toId, to);
+  } catch (error) {
+    from.balance += amount;
+    await setEcoData(fromId, from);
+    throw error;
+  }
+  await logTransaction(fromId, amount, "minus", fromDescription);
+  await logTransaction(toId, amount, "plus", toDescription);
+  return { fromBalance: from.balance, toBalance: to.balance };
+}
+async function tryTransfer(fromId, toId, amount, description) {
+  try {
+    await transferBalance(fromId, toId, amount, description, description);
+    return true;
+  } catch (error) {
+    console.error(`Überweisung fehlgeschlagen (${description}):`, error);
+    return false;
+  }
+}
 function getTradeItemName(type) {
   if (type === "christmasCookie") return "Weihnachts-Keks 2026";
   return SHOP_CATALOG[type] ? SHOP_CATALOG[type].name : type;
@@ -2270,25 +2305,24 @@ async function performSteal(guild, thiefMember) {
         text: `<@${thiefId}> hat einen verkohlten Keks von <@${victimMember.id}> geklaut.`,
       };
     }
-    thiefData.balance = (thiefData.balance || 0) + amount;
-    thiefData.lastSteal = today;
-    victimData.balance = (victimData.balance || 0) - amount;
-    await Promise.all([
-      setEcoData(thiefId, thiefData),
-      setEcoData(victimMember.id, victimData),
-    ]);
-    logTransaction(
-      thiefId,
-      amount,
-      "plus",
-      `Diebstahl von ${victimMember.user.username}`,
-    );
-    logTransaction(
-      victimMember.id,
-      amount,
-      "minus",
-      `Diebstahl durch ${thiefMember.user.username}`,
-    );
+    try {
+      await transferBalance(
+        victimMember.id,
+        thiefId,
+        amount,
+        `Diebstahl durch ${thiefMember.user.username}`,
+        `Diebstahl von ${victimMember.user.username}`,
+      );
+    } catch (error) {
+      console.error("Diebstahl fehlgeschlagen:", error);
+      return {
+        ok: false,
+        text: "Der Diebstahl ist fehlgeschlagen. Versuche es später erneut.",
+      };
+    }
+    const thiefFresh = await getEcoData(thiefId);
+    thiefFresh.lastSteal = today;
+    await setEcoData(thiefId, thiefFresh);
     console.log(
       `<@${thiefId}> hat <@${victimMember.id}> ${amount} Kekse geklaut.`,
     );
@@ -3601,27 +3635,23 @@ export async function initEconomySystem(client) {
         const flip = Math.random() < 0.5;
         const winner = flip ? msg.author : targetUser;
         const loser = flip ? targetUser : msg.author;
-        const winnerData = flip ? freshChallenger : freshChallenged;
-        const loserData = flip ? freshChallenged : freshChallenger;
-        winnerData.balance = (winnerData.balance || 0) + betAmount;
-        loserData.balance = (loserData.balance || 0) - betAmount;
+        const paid = await tryTransfer(
+          loser.id,
+          winner.id,
+          betAmount,
+          "Multiplayer Coinflip",
+        );
+        if (!paid) {
+          await interaction.update({
+            content:
+              "Das Spiel wurde abgebrochen, weil ein Konto nicht genug Kekse hat.",
+            components: [],
+          });
+          return collector.stop();
+        }
         console.log(
           `<@${winner.id}> hat <@${loser.id}> in einem Coinflip um ${betAmount} besiegt.`,
         );
-        await logTransaction(
-          winner.id,
-          betAmount,
-          "plus",
-          "Multiplayer Coinflip",
-        );
-        await logTransaction(
-          loser.id,
-          betAmount,
-          "minus",
-          "Multiplayer Coinflip",
-        );
-        await setEcoData(winner.id, winnerData);
-        await setEcoData(loser.id, loserData);
         const resultEmbed = casinoEmbed({
           title: "Coinflip",
           description: `<@${msg.author.id}> gegen <@${targetUser.id}> | Einsatz: **${betAmount} Kekse**`,
@@ -3822,12 +3852,17 @@ export async function initEconomySystem(client) {
         } else if (beats[c1] === c2) {
           winner = msg.author;
           loser = targetUser;
-          freshChallenger.balance = (freshChallenger.balance || 0) + betAmount;
-          freshChallenged.balance = (freshChallenged.balance || 0) - betAmount;
-          await logTransaction(winner.id, betAmount, "plus", "Multiplayer SSP");
-          await logTransaction(loser.id, betAmount, "minus", "Multiplayer SSP");
-          await setEcoData(winner.id, freshChallenger);
-          await setEcoData(loser.id, freshChallenged);
+          const paidSsp = await tryTransfer(
+            loser.id,
+            winner.id,
+            betAmount,
+            "Multiplayer SSP",
+          );
+          if (!paidSsp) {
+            return inviteMsg.channel.send(
+              "Das Spiel wurde abgebrochen, weil ein Konto nicht genug Kekse hat.",
+            );
+          }
           console.log(
             `<@${winner.id}> hat <@${loser.id}> in Schere Stein Papier um ${betAmount} Kekse besiegt.`,
           );
@@ -3835,12 +3870,17 @@ export async function initEconomySystem(client) {
         } else {
           winner = targetUser;
           loser = msg.author;
-          freshChallenged.balance = (freshChallenged.balance || 0) + betAmount;
-          freshChallenger.balance = (freshChallenger.balance || 0) - betAmount;
-          await logTransaction(winner.id, betAmount, "plus", "Multiplayer SSP");
-          await logTransaction(loser.id, betAmount, "minus", "Multiplayer SSP");
-          await setEcoData(winner.id, freshChallenged);
-          await setEcoData(loser.id, freshChallenger);
+          const paidSsp2 = await tryTransfer(
+            loser.id,
+            winner.id,
+            betAmount,
+            "Multiplayer SSP",
+          );
+          if (!paidSsp2) {
+            return inviteMsg.channel.send(
+              "Das Spiel wurde abgebrochen, weil ein Konto nicht genug Kekse hat.",
+            );
+          }
           console.log(
             `<@${winner.id}> hat <@${loser.id}> in Schere Stein Papier um ${betAmount} Kekse besiegt.`,
           );
@@ -4029,17 +4069,24 @@ if (subCommand === "pay") {
     });
   }
 
-  const senderBalance = await removeBalance(
-    msg.author.id,
-    amount,
-    `Pay an ${targetData.username}`,
-  );
-
-  const targetBalance = await addBalance(
-    targetUserId,
-    amount,
-    `Pay von ${userData.username}`,
-  );
+  let transfer;
+  try {
+    transfer = await transferBalance(
+      msg.author.id,
+      targetUserId,
+      amount,
+      `Pay an ${targetData.username}`,
+      `Pay von ${userData.username}`,
+    );
+  } catch (error) {
+    console.error("Überweisung fehlgeschlagen:", error);
+    return denyReply(
+      msg,
+      "Die Überweisung ist fehlgeschlagen. Bitte versuche es erneut.",
+    );
+  }
+  const senderBalance = transfer.fromBalance;
+  const targetBalance = transfer.toBalance;
 
   console.log(
     `Überweisung von <@${msg.author.id}> an <@${targetUserId}> für ${amount} Kekse.`,
@@ -4233,12 +4280,26 @@ if (subCommand === "payall") {
         `Payall an ${recipients.length} Konten`,
       );
 
-      for (const r of recipientData) {
-        await addBalance(
-          r.id,
-          amount,
-          `Payall von ${sender.username || msg.author.username}`,
-        );
+      let delivered = 0;
+      try {
+        for (const r of recipientData) {
+          await addBalance(
+            r.id,
+            amount,
+            `Payall von ${sender.username || msg.author.username}`,
+          );
+          delivered++;
+        }
+      } catch (error) {
+        const undelivered = (recipientData.length - delivered) * amount;
+        if (undelivered > 0) {
+          await adjustBalance(
+            msg.author.id,
+            undelivered,
+            "Payall (Rückerstattung)",
+          );
+        }
+        throw error;
       }
 
       console.log(
@@ -13531,22 +13592,24 @@ async function handleSlashCommand(interaction) {
           flags: [MessageFlags.Ephemeral],
         });
       }
-      userData.balance -= amount;
-      targetData.balance = (targetData.balance || 0) + amount;
-      await logTransaction(
-        user.id,
-        amount,
-        "minus",
-        `Pay an ${targetData.username}`,
-      );
-      await logTransaction(
-        targetUser.id,
-        amount,
-        "plus",
-        `Pay von ${userData.username}`,
-      );
-      await setEcoData(user.id, userData);
-      await setEcoData(targetUser.id, targetData);
+      let transfer;
+      try {
+        transfer = await transferBalance(
+          user.id,
+          targetUser.id,
+          amount,
+          `Pay an ${targetData.username}`,
+          `Pay von ${userData.username}`,
+        );
+      } catch (error) {
+        console.error("Überweisung fehlgeschlagen:", error);
+        return interaction.reply({
+          content: "Die Überweisung ist fehlgeschlagen. Bitte versuche es erneut.",
+          flags: [MessageFlags.Ephemeral],
+        });
+      }
+      userData.balance = transfer.fromBalance;
+      targetData.balance = transfer.toBalance;
       console.log(
         `Überweisung von <@${user.id}> an <@${targetUser.id}> für ${amount} Kekse.`,
       );
