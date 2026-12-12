@@ -2986,15 +2986,6 @@ const CASINO_USAGE = {
 const ROULETTE_RED = new Set([
   1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36,
 ]);
-function casinoResult(payout) {
-  if (payout > 0) {
-    return { color: 0x57f287, outcome: `Gewonnen: **+${payout} Kekse**` };
-  }
-  if (payout < 0) {
-    return { color: 0xed4245, outcome: `Verloren: **${-payout} Kekse**` };
-  }
-  return { color: EMBED_COLOR, outcome: "Einsatz zurück: **0 Kekse**" };
-}
 function casinoEmbed(options) {
   const lines = [options.headline];
   if (options.detail) lines.push(options.detail);
