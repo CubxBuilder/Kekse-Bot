@@ -1448,10 +1448,7 @@ async function showInventory(member, send) {
   });
   collector.on("collect", async function (interaction) {
     if (interaction.user.id !== member.id) {
-      return interaction.reply({
-        content: "Das ist nicht dein Inventar. Benutze selbst `!inventory`.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Das ist nicht dein Inventar. Benutze selbst `!inventory`.");
     }
     if (interaction.customId === "inventory_close") {
       await interaction.deferUpdate().catch(noop);
@@ -2097,8 +2094,8 @@ function initTrade(client) {
     if (msg.author.bot || !msg.guild || !msg.member) return;
     const match = msg.content.match(/^!trade(?:\s+(\S+))?\s*$/i);
     if (!match) return;
-    const targetId = (match[1] || "").replace(/[<@!>]/g, "");
-    if (!/^\d{17,20}$/.test(targetId)) {
+    const targetId = parseDiscordId(match[1]);
+    if (!targetId) {
       return denyReply(msg, "Nutzung: `!trade @User`");
     }
     if (targetId === msg.author.id) {
@@ -4020,12 +4017,12 @@ export async function initEconomySystem(client) {
 if (subCommand === "pay") {
   let targetArg = args[2];
   let amountArg = args[3];
-  const targetUserId = (targetArg || "").replace(/[<@!>]/g, "");
+  const targetUserId = parseDiscordId(targetArg);
   const amount = Number(amountArg);
   const userData = await getEcoData(msg.author.id);
 
   if (
-    !/^\d{17,20}$/.test(targetUserId) ||
+    !targetUserId ||
     !Number.isSafeInteger(amount) ||
     amount <= 0
   ) {
@@ -4452,10 +4449,7 @@ if (subCommand === "payall") {
           console.log(
             `Reply ${interaction.user.username}: Du kannst diesen Button nicht nutzen.`,
           );
-          return interaction.reply({
-            content: "Du kannst diesen Button nicht nutzen.",
-            flags: [MessageFlags.Ephemeral],
-          });
+          return replyEphemeral(interaction, "Du kannst diesen Button nicht nutzen.");
         }
         const hasEcoRole = interaction.member.roles.cache.has(
           config.roles.economy,
@@ -4464,10 +4458,7 @@ if (subCommand === "payall") {
           console.log(
             `Reply ${interaction.user.username}: Du besitzt bereits ein registriertes Bankkonto.`,
           );
-          return interaction.reply({
-            content: "Du besitzt bereits ein registriertes Bankkonto.",
-            flags: [MessageFlags.Ephemeral],
-          });
+          return replyEphemeral(interaction, "Du besitzt bereits ein registriertes Bankkonto.");
         }
         const modal = new ModalBuilder()
           .setCustomId(`bank_create_${interaction.user.id}`)
@@ -5539,6 +5530,9 @@ export async function clear(client) {
     removeStatus(15000);
   });
 }
+function replyEphemeral(interaction, content) {
+  return interaction.reply({ content, flags: [MessageFlags.Ephemeral] });
+}
 function denyReply(msg, text) {
   console.log(`Reply ${msg.author.username}: ${text}`);
   return msg.reply(text);
@@ -5740,19 +5734,13 @@ function moderationErrorText(error) {
 async function handleModerationSlash(interaction) {
   const { commandName, options, member, guild } = interaction;
   if (!member.roles.cache.has(config.roles.team) || !hasPerm(member)) {
-    return interaction.reply({
-      content: ":x: Keine Berechtigung.",
-      flags: [MessageFlags.Ephemeral],
-    });
+    return replyEphemeral(interaction, ":x: Keine Berechtigung.");
   }
   if (commandName === "warns") {
     const targetUser = options.getUser("nutzer");
     const embed = await buildWarnsEmbed(targetUser);
     if (!embed) {
-      return interaction.reply({
-        content: "✅ Keine Warnungen.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "✅ Keine Warnungen.");
     }
     console.log(
       `<@${interaction.user.id}> hat sich die Warnungen von ${targetUser} angeschaut`,
@@ -5765,10 +5753,7 @@ async function handleModerationSlash(interaction) {
       ? parseDiscordId(options.getString("userid"))
       : options.getUser("nutzer").id;
   if (!targetId) {
-    return interaction.reply({
-      content: "❌ Gültige ID oder Erwähnung angeben.",
-      flags: [MessageFlags.Ephemeral],
-    });
+    return replyEphemeral(interaction, "❌ Gültige ID oder Erwähnung angeben.");
   }
   await interaction.deferReply({ flags: [MessageFlags.Ephemeral] });
   try {
@@ -5840,10 +5825,7 @@ export function initVerification(client) {
       console.log(
         `Reply ${interaction.user.username}: Du bist bereits verifiziert.`,
       );
-      return interaction.reply({
-        content: "Du bist bereits verifiziert.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Du bist bereits verifiziert.");
     }
     try {
       await member.roles.remove(config.roles.unverified);
@@ -5856,19 +5838,12 @@ export function initVerification(client) {
       console.log(
         `Reply ${interaction.user.username}: Erfolgreich verifiziert!`,
       );
-      await interaction.reply({
-        content: "Erfolgreich verifiziert!",
-        flags: [MessageFlags.Ephemeral],
-      });
+      await replyEphemeral(interaction, "Erfolgreich verifiziert!");
     } catch (err) {
       console.log(
         `Reply ${interaction.user.username}: Fehler: Bot-Rolle steht in der Liste vermutlich unter der Verifizierungs-Rolle.`,
       );
-      await interaction.reply({
-        content:
-          "Es ist ein Problem bei der Verifizierung aufgetreten. Bitte erstelle ein #Ticket.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      await replyEphemeral(interaction, "Es ist ein Problem bei der Verifizierung aufgetreten. Bitte erstelle ein #Ticket.");
     }
   });
   client.on("messageCreate", async (msg) => {
@@ -6656,10 +6631,7 @@ export async function initGiveaway(client) {
       console.log(
         `Reply ${interaction.user.username}: Dieses Giveaway ist nicht mehr aktiv.`,
       );
-      return interaction.reply({
-        content: "Dieses Giveaway ist nicht mehr aktiv.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Dieses Giveaway ist nicht mehr aktiv.");
     }
     const requiredRoles = data.requiredRoles || [];
     if (requiredRoles.length > 0) {
@@ -6674,20 +6646,14 @@ export async function initGiveaway(client) {
         console.log(
           `Reply ${interaction.user.username}: Du kannst nicht teilnehmen. Dafür brauchst du eine der folgenden Rollen: ${formatRoles(requiredRoles)}`,
         );
-        return interaction.reply({
-          content: `Du kannst nicht teilnehmen. Dafür brauchst du eine der folgenden Rollen: ${formatRoles(requiredRoles)}`,
-          flags: [MessageFlags.Ephemeral],
-        });
+        return replyEphemeral(interaction, `Du kannst nicht teilnehmen. Dafür brauchst du eine der folgenden Rollen: ${formatRoles(requiredRoles)}`);
       }
     }
     if (data.participants.includes(interaction.user.id)) {
       console.log(
         `Reply ${interaction.user.username}: Du nimmst bereits an diesem Giveaway teil!`,
       );
-      return interaction.reply({
-        content: "Du nimmst bereits an diesem Giveaway teil!",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Du nimmst bereits an diesem Giveaway teil!");
     }
     const networks = (await getSaData("alt_networks")) || {};
     const linkedAccounts = getLinkedAccounts(networks, interaction.user.id);
@@ -6698,11 +6664,7 @@ export async function initGiveaway(client) {
       console.log(
         `Reply ${interaction.user.username}: Du kannst nicht teilnehmen, da bereits ein registrierter Zweitaccount von dir im Giveaway ist.`,
       );
-      return interaction.reply({
-        content:
-          "Du kannst nicht teilnehmen, da bereits ein registrierter Zweitaccount von dir im Giveaway ist!",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Du kannst nicht teilnehmen, da bereits ein registrierter Zweitaccount von dir im Giveaway ist!");
     }
     const bonusRoles = [config.roles.booster, config.roles.giveawayDouble];
     const activeBonusCount = interaction.member.roles.cache.filter(
@@ -6745,11 +6707,7 @@ export async function initGiveaway(client) {
       return current;
     });
     if (!joined) {
-      return interaction.reply({
-        content:
-          "Du nimmst bereits teil oder dieses Giveaway ist nicht mehr aktiv.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Du nimmst bereits teil oder dieses Giveaway ist nicht mehr aktiv.");
     }
     interaction.message
       .edit({
@@ -7274,10 +7232,7 @@ export function initBackups(client) {
       console.log(
         `<@${interaction.user.id}> hat versucht, eine Backup-Anfrage zu bestätigen.`,
       );
-      return interaction.reply({
-        content: "Du bist nicht berechtigt, diesen Button zu nutzen.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Du bist nicht berechtigt, diesen Button zu nutzen.");
     }
     const pending = pendingRestores.get(token);
     if (
@@ -7285,10 +7240,7 @@ export function initBackups(client) {
       pending.stage !== "confirm" ||
       pending.expiresAt <= Date.now()
     ) {
-      return interaction.reply({
-        content: "Diese Anfrage ist nicht mehr gültig.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Diese Anfrage ist nicht mehr gültig.");
     }
     if (action === "no") {
       pendingRestores.delete(token);
@@ -7302,10 +7254,7 @@ export function initBackups(client) {
       });
     }
     if (restoreBusy) {
-      return interaction.reply({
-        content: "Es läuft bereits eine Wiederherstellung.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Es läuft bereits eine Wiederherstellung.");
     }
     const code = String(crypto.randomInt(10000000, 99999999));
     const validUntil = Date.now() + RESTORE_CODE_MS;
@@ -7736,18 +7685,11 @@ export function initRefunds(client) {
       const id = interaction.values[0];
       const request = (await readRefunds())[id];
       if (!request) {
-        return interaction.reply({
-          content: "Diese Request existiert nicht mehr.",
-          flags: [MessageFlags.Ephemeral],
-        });
+        return replyEphemeral(interaction, "Diese Request existiert nicht mehr.");
       }
       const sent = await sendRefundDm(interaction.user, request);
       if (!sent) {
-        return interaction.reply({
-          content:
-            "Die DM konnte nicht zugestellt werden. Erlaube Direktnachrichten und versuche es erneut.",
-          flags: [MessageFlags.Ephemeral],
-        });
+        return replyEphemeral(interaction, "Die DM konnte nicht zugestellt werden. Erlaube Direktnachrichten und versuche es erneut.");
       }
       await interaction.deferUpdate().catch(noop);
       console.log(
@@ -7773,10 +7715,7 @@ export function initRefunds(client) {
       ? await guild.members.fetch(interaction.user.id).catch(returnNull)
       : null;
     if (!adminMember || !adminMember.roles.cache.has(config.roles.admin)) {
-      return interaction.reply({
-        content: "Du bist nicht berechtigt, diesen Button zu nutzen.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Du bist nicht berechtigt, diesen Button zu nutzen.");
     }
     await interaction.deferUpdate().catch(noop);
     if (action === "stop") {
@@ -7957,9 +7896,9 @@ export function initMembers(client) {
     if (!msg.member.roles.cache.has(config.roles.team)) return;
     const args = msg.content.trim().split(/\s+/);
     const sub = args[1]?.toLowerCase();
-    const targetId = args[2]?.replace(/[<@!>]/g, "");
+    const targetId = parseDiscordId(args[2]);
     if (!["add", "promote", "remove", "demote", "kick"].includes(sub)) return;
-    if (!/^\d{17,20}$/.test(targetId || "")) {
+    if (!targetId) {
       return msg
         .reply("Nutzung: `!member <add|promote|demote|remove|kick> @User`")
         .catch(noop);
@@ -8474,15 +8413,9 @@ export async function initTickets(client) {
         const currentChannel = interaction.channel;
         const user = interaction.user;
         if (!interaction.member.roles.cache.has(config.roles.team)) {
-          return interaction.reply({
-            content: "Du hast keine Berechtigung diese Funktion zu nutzen.",
-            flags: [MessageFlags.Ephemeral],
-          });
+          return replyEphemeral(interaction, "Du hast keine Berechtigung diese Funktion zu nutzen.");
         }
-        await interaction.reply({
-          content: "Ticket-Schließung initiiert...",
-          flags: [MessageFlags.Ephemeral],
-        });
+        await replyEphemeral(interaction, "Ticket-Schließung initiiert...");
         await closeTicket(currentChannel, user);
         console.log(`<@${user.id}> hat ${currentChannel} geschlossen`);
       }
@@ -8492,21 +8425,14 @@ export async function initTickets(client) {
           (await isBlocked(interaction.user.id)) &&
           !interaction.member.roles.cache.has(config.roles.team)
         ) {
-          return interaction.reply({
-            content: "Du bist gesperrt.",
-            flags: [MessageFlags.Ephemeral],
-          });
+          return replyEphemeral(interaction, "Du bist gesperrt.");
         }
         const verifiedOnlyIds = ["t_Bewerbung", "t_Abholung"];
         if (
           verifiedOnlyIds.includes(interaction.customId) &&
           interaction.member.roles.cache.has(config.roles.unverified)
         ) {
-          return interaction.reply({
-            content:
-              "Du musst dich verifizieren bevor du etwas abholen oder dich bewerben kannst: <#1439337595090898955>",
-            flags: [MessageFlags.Ephemeral],
-          });
+          return replyEphemeral(interaction, "Du musst dich verifizieren bevor du etwas abholen oder dich bewerben kannst: <#1439337595090898955>");
         }
         const hasAccount = hasEconomyAccount(interaction);
         const storedName = await getStoredIngameName(interaction.user.id);
@@ -8515,10 +8441,7 @@ export async function initTickets(client) {
         if (modal) {
           await interaction.showModal(modal);
         } else {
-          return interaction.reply({
-            content: "Unbekannte Kategorie.",
-            flags: [MessageFlags.Ephemeral],
-          });
+          return replyEphemeral(interaction, "Unbekannte Kategorie.");
         }
       }
     }
@@ -9087,11 +9010,7 @@ function createHelpCollector(messageTarget, userId, userUsername) {
   });
   collector.on("collect", async (interaction) => {
     if (interaction.user.id !== userId) {
-      return interaction.reply({
-        content:
-          "Du hast diesen Befehl nicht gerufen! Benutze selbst `!help` oder `/help`.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Du hast diesen Befehl nicht gerufen! Benutze selbst `!help` oder `/help`.");
     }
     await interaction.deferUpdate();
     if (interaction.customId === "help_inventory") {
@@ -9146,10 +9065,7 @@ export async function setupVoiceModToggle(client) {
     if (!interaction.isButton() || interaction.customId !== CUSTOM_BUTTON_ID)
       return;
     if (!interaction.member.roles.cache.has(config.roles.admin)) {
-      return interaction.reply({
-        content: "Du bist nicht berechtigt, diesen Button zu nutzen.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Du bist nicht berechtigt, diesen Button zu nutzen.");
     }
     try {
       await interaction.deferUpdate();
@@ -9531,19 +9447,10 @@ function dashboardCodeHash(code) {
     .digest("hex");
 }
 function dashboardLoginBlocked(ip) {
-  const entry = dashboardLoginAttempts.get(ip);
-  return !!entry && entry.count >= 5 && entry.until > Date.now();
+  return limitBlocked(dashboardLoginAttempts, ip, 5);
 }
 function dashboardLoginFailed(ip) {
-  const entry = dashboardLoginAttempts.get(ip);
-  if (!entry || entry.until <= Date.now()) {
-    dashboardLoginAttempts.set(ip, {
-      count: 1,
-      until: Date.now() + 15 * 60 * 1000,
-    });
-  } else {
-    entry.count++;
-  }
+  limitHit(dashboardLoginAttempts, ip, 15 * 60 * 1000);
 }
 const RANK_LADDER = [
   { name: "User", roleId: null },
@@ -10724,8 +10631,8 @@ function consoleRest(line, tokens, fromIndex) {
 }
 function resolveConsoleUser(guild, token, bans) {
   const raw = String(token || "").trim();
-  const cleaned = raw.replace(/[<@!>]/g, "");
-  if (/^\d{17,20}$/.test(cleaned)) return cleaned;
+  const parsedId = parseDiscordId(raw);
+  if (parsedId) return parsedId;
   const needle = raw.replace(/^@/, "").toLowerCase();
   if (!needle) throw new Error("User fehlt.");
   const matches = guild.members.cache.filter(function (member) {
@@ -13042,17 +12949,11 @@ async function handleSlashCommand(interaction) {
       !member?.roles?.cache?.has(config.roles.team) &&
       user.id !== config.users.sysadmin
     ) {
-      return interaction.reply({
-        content: "Du benötigst die Team-Rolle.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Du benötigst die Team-Rolle.");
     }
     const code = options.getString("code", true);
     if (limitBlocked(dashboardVerifyFailures, user.id, 5)) {
-      return interaction.reply({
-        content: "Zu viele Fehlversuche. Bitte warte 15 Minuten.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Zu viele Fehlversuche. Bitte warte 15 Minuten.");
     }
     const codeHash = dashboardCodeHash(code);
     const restoreRequest = takeBackupRestore(codeHash, user.id);
@@ -13060,10 +12961,7 @@ async function handleSlashCommand(interaction) {
       console.log(
         `<@${user.id}> hat den Code zum Laden von ${restoreRequest.file} bestätigt.`,
       );
-      await interaction.reply({
-        content: `Code bestätigt. ${restoreRequest.file} wird geladen. Der Bot wird kurz gestoppt und startet danach neu. Das Ergebnis bekommst du per DM.`,
-        flags: [MessageFlags.Ephemeral],
-      });
+      await replyEphemeral(interaction, `Code bestätigt. ${restoreRequest.file} wird geladen. Der Bot wird kurz gestoppt und startet danach neu. Das Ergebnis bekommst du per DM.`);
       try {
         await startBackupRestore(restoreRequest.file);
         console.log(
@@ -13093,21 +12991,14 @@ async function handleSlashCommand(interaction) {
     );
     if (!entry) {
       limitHit(dashboardVerifyFailures, user.id, 15 * 60 * 1000);
-      return interaction.reply({
-        content:
-          "Der Code ist ungültig, abgelaufen oder gehört nicht zu deinem Discord-Konto.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Der Code ist ungültig, abgelaufen oder gehört nicht zu deinem Discord-Konto.");
     }
     const [challengeId, challenge] = entry;
     challenge.verified = true;
     challenge.verifiedAt = Date.now();
     pending[challengeId] = challenge;
     await dbSet("dashboard", "pending", pending);
-    return interaction.reply({
-      content: "Dashboard-Anmeldung erfolgreich bestätigt.",
-      flags: [MessageFlags.Ephemeral],
-    });
+    return replyEphemeral(interaction, "Dashboard-Anmeldung erfolgreich bestätigt.");
   }
   const sendKekseLog = async (cmdName, target, content) => {
     const logChannel = client.channels.cache.get(config.channels.logs);
@@ -13140,10 +13031,7 @@ async function handleSlashCommand(interaction) {
     const targetChannel = options.getChannel("kanal");
     const text = options.getString("text");
     await targetChannel.send(text);
-    await interaction.reply({
-      content: `Nachricht in ${targetChannel} gesendet.`,
-      flags: [MessageFlags.Ephemeral],
-    });
+    await replyEphemeral(interaction, `Nachricht in ${targetChannel} gesendet.`);
     await sendKekseLog("send", targetChannel.toString(), text);
     console.log(`<@${user.id}> hat die "send"-Funktion genutzt`);
   }
@@ -13158,10 +13046,7 @@ async function handleSlashCommand(interaction) {
       .setDescription(text)
       .setColor(validColor);
     await targetChannel.send({ embeds: [embed] });
-    await interaction.reply({
-      content: `Embed erfolgreich in ${targetChannel} gesendet.`,
-      flags: [MessageFlags.Ephemeral],
-    });
+    await replyEphemeral(interaction, `Embed erfolgreich in ${targetChannel} gesendet.`);
     await sendKekseLog(
       "embed",
       targetChannel.toString(),
@@ -13174,25 +13059,15 @@ async function handleSlashCommand(interaction) {
     const text = options.getString("text");
     const targetUser = await client.users.fetch(userId).catch(returnNull);
     if (!targetUser) {
-      return interaction.reply({
-        content: "User konnte nicht gefunden werden. Ungültige ID?",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "User konnte nicht gefunden werden. Ungültige ID?");
     }
     try {
       await targetUser.send(text);
-      await interaction.reply({
-        content: `Direktnachricht an ${targetUser.tag} gesendet.`,
-        flags: [MessageFlags.Ephemeral],
-      });
+      await replyEphemeral(interaction, `Direktnachricht an ${targetUser.tag} gesendet.`);
       await sendKekseLog("dm", `${targetUser.tag} (${userId})`, text);
       console.log(`<@${user.id}> hat die "dm"-Funktion genutzt`);
     } catch (err) {
-      await interaction.reply({
-        content:
-          "Die DM konnte nicht zugestellt werden (Privatsphäre-Einstellungen des Users).",
-        flags: [MessageFlags.Ephemeral],
-      });
+      await replyEphemeral(interaction, "Die DM konnte nicht zugestellt werden (Privatsphäre-Einstellungen des Users).");
     }
   }
   if (commandName === "reply") {
@@ -13204,10 +13079,7 @@ async function handleSlashCommand(interaction) {
       targetMsg.system
         ? await targetChannel.send(text)
         : await targetMsg.reply(text);
-      await interaction.reply({
-        content: "Erfolgreich auf die Nachricht geantwortet.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      await replyEphemeral(interaction, "Erfolgreich auf die Nachricht geantwortet.");
       await sendKekseLog(
         "reply",
         `Nachricht ID ${msgId} in ${targetChannel}`,
@@ -13215,24 +13087,15 @@ async function handleSlashCommand(interaction) {
       );
       console.log(`<@${user.id}> hat die "reply"-Funktion genutzt`);
     } catch (err) {
-      await interaction.reply({
-        content: "Nachricht im angegebenen Kanal nicht gefunden.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      await replyEphemeral(interaction, "Nachricht im angegebenen Kanal nicht gefunden.");
     }
   }
   if (commandName === "ping") {
     if (!member.roles.cache.has(config.roles.team)) {
-      return interaction.reply({
-        content: "Keine Berechtigung.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Keine Berechtigung.");
     }
     const start = Date.now();
-    await interaction.reply({
-      content: "Pinging...",
-      flags: [MessageFlags.Ephemeral],
-    });
+    await replyEphemeral(interaction, "Pinging...");
     const end = Date.now();
     const roundtrip = end - start;
     const wsPing = client.ws.ping;
@@ -13262,27 +13125,18 @@ async function handleSlashCommand(interaction) {
   }
   if (commandName === "clear") {
     if (!member.roles.cache.has(config.roles.team)) {
-      return interaction.reply({
-        content: ":x: Keine Berechtigung.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, ":x: Keine Berechtigung.");
     }
     const amount = options.getInteger("anzahl") || 100;
     const targetChannel = options.getChannel("kanal") || currentChannel;
     const targetUser = options.getUser("nutzer");
     const timeframe = options.getString("zeitrahmen");
     if (!targetChannel.isTextBased()) {
-      return interaction.reply({
-        content: "Der ausgewählte Kanal ist kein Textkanal.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Der ausgewählte Kanal ist kein Textkanal.");
     }
     const maxAge = timeframe ? parseDuration(timeframe) : 0;
     if (timeframe && !maxAge) {
-      return interaction.reply({
-        content: "Ungültiger Zeitrahmen (z. B. 2h, 1d).",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Ungültiger Zeitrahmen (z. B. 2h, 1d).");
     }
     const userIds = targetUser ? [targetUser.id] : [];
     await interaction.deferReply({ flags: [MessageFlags.Ephemeral] });
@@ -13310,10 +13164,7 @@ async function handleSlashCommand(interaction) {
   }
   if (commandName === "giveaway") {
     if (!member.roles.cache.has(config.roles.team)) {
-      return interaction.reply({
-        content: "Keine Rechte.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Keine Rechte.");
     }
     const subcommand = options.getSubcommand();
     if (subcommand === "reroll") {
@@ -13338,17 +13189,11 @@ async function handleSlashCommand(interaction) {
     const messageText = rawText.replace(/\\n/g, "\n");
     const winnerCount = options.getInteger("gewinner") || 1;
     if (!channel.isTextBased()) {
-      return interaction.reply({
-        content: "Der ausgewählte Kanal ist kein Textkanal.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Der ausgewählte Kanal ist kein Textkanal.");
     }
     const durationMs = parseDuration(durationStr);
     if (durationMs <= 0) {
-      return interaction.reply({
-        content: "Zeitformat ungültig (z.B. 1h, 30m, 1d).",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Zeitformat ungültig (z.B. 1h, 30m, 1d).");
     }
     await interaction.deferReply({ flags: [MessageFlags.Ephemeral] });
     const requiredRoles = [];
@@ -13406,15 +13251,9 @@ async function handleSlashCommand(interaction) {
   }
   if (commandName === "moveadmin") {
     if (!member.roles.cache.has(config.roles.team)) {
-      return interaction.reply({
-        content: "Keine Berechtigung.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Keine Berechtigung.");
     }
-    await interaction.reply({
-      content: "Verschiebe Ticket in den Admin-Bereich...",
-      flags: [MessageFlags.Ephemeral],
-    });
+    await replyEphemeral(interaction, "Verschiebe Ticket in den Admin-Bereich...");
     await moveChannelToAdmin(currentChannel, true);
     console.log(
       `<@${user.id}> hat ein Ticket in die Admin-Kategorie verschoben`,
@@ -13422,10 +13261,7 @@ async function handleSlashCommand(interaction) {
   }
   if (commandName === "block") {
     if (!member.roles.cache.has(config.roles.team)) {
-      return interaction.reply({
-        content: "Keine Berechtigung.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Keine Berechtigung.");
     }
     const targetUser = options.getUser("nutzer");
     const days = options.getInteger("tage") || 7;
@@ -13437,10 +13273,7 @@ async function handleSlashCommand(interaction) {
     console.log(
       `<@${user.id}> hat <@${targetUser.id}> von der Erstellung von Tickets ausgeschlossen`,
     );
-    await interaction.reply({
-      content: `<@${targetUser.id}> wurde für ${days} Tage gesperrt.`,
-      flags: [MessageFlags.Ephemeral],
-    });
+    await replyEphemeral(interaction, `<@${targetUser.id}> wurde für ${days} Tage gesperrt.`);
   }
   if (MODERATION_SLASH_COMMANDS.includes(commandName)) {
     return handleModerationSlash(interaction);
@@ -13451,10 +13284,7 @@ async function handleSlashCommand(interaction) {
   }
   if (commandName === "set-number") {
     if (user.id !== config.users.sysadmin) {
-      return interaction.reply({
-        content: ":x: Nur der Haupt-Admin darf diesen Befehl nutzen.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, ":x: Nur der Haupt-Admin darf diesen Befehl nutzen.");
     }
     const newNum = options.getInteger("nummer");
     await loadCounting();
@@ -13476,18 +13306,12 @@ async function handleSlashCommand(interaction) {
         .setTimestamp();
       await logChannel.send({ embeds: [logEmbed] }).catch(noop);
     }
-    await interaction.reply({
-      content: ` Die nächste Zahl wurde auf **${newNum}** gesetzt.`,
-      flags: [MessageFlags.Ephemeral],
-    });
+    await replyEphemeral(interaction, ` Die nächste Zahl wurde auf **${newNum}** gesetzt.`);
     console.log(`<@${user.id}> hat die Zahl im Counting auf ${newNum} gesetzt`);
   }
   if (commandName === "casino") {
     if (channelId !== config.channels.casino) {
-      return interaction.reply({
-        content: `Das Casino ist nur in <#${config.channels.casino}> nutzbar.`,
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, `Das Casino ist nur in <#${config.channels.casino}> nutzbar.`);
     }
     const listEmbed = new EmbedBuilder()
       .setTitle("Kekse Casino")
@@ -13512,10 +13336,7 @@ async function handleSlashCommand(interaction) {
     const hasEcoRole = member.roles.cache.has(config.roles.economy);
     if (subCommand === "create") {
       if (hasEcoRole) {
-        return interaction.reply({
-          content: "Du besitzt bereits ein registriertes Bankkonto.",
-          flags: [MessageFlags.Ephemeral],
-        });
+        return replyEphemeral(interaction, "Du besitzt bereits ein registriertes Bankkonto.");
       }
       const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
@@ -13562,35 +13383,20 @@ async function handleSlashCommand(interaction) {
       const amount = options.getInteger("anzahl");
       const userData = await getEcoData(user.id);
       if (userData.blocked) {
-        return interaction.reply({
-          content: "Dein Konto ist gesperrt. Bitte wende dich an den Support.",
-          flags: [MessageFlags.Ephemeral],
-        });
+        return replyEphemeral(interaction, "Dein Konto ist gesperrt. Bitte wende dich an den Support.");
       }
       if (amount <= 0) {
-        return interaction.reply({
-          content: "Bitte gib eine gültige Anzahl an Keksen an.",
-          flags: [MessageFlags.Ephemeral],
-        });
+        return replyEphemeral(interaction, "Bitte gib eine gültige Anzahl an Keksen an.");
       }
       if (targetUser.id === user.id) {
-        return interaction.reply({
-          content: "Du kannst dir selbst keine Kekse überweisen.",
-          flags: [MessageFlags.Ephemeral],
-        });
+        return replyEphemeral(interaction, "Du kannst dir selbst keine Kekse überweisen.");
       }
       if (amount > (userData.balance || 0)) {
-        return interaction.reply({
-          content: "Du hast nicht genug Kekse für diese Überweisung.",
-          flags: [MessageFlags.Ephemeral],
-        });
+        return replyEphemeral(interaction, "Du hast nicht genug Kekse für diese Überweisung.");
       }
       const targetData = await getEcoData(targetUser.id);
       if (!targetData || !targetData.username || targetData.blocked) {
-        return interaction.reply({
-          content: "Der Zielnutzer hat kein aktives Konto oder ist gesperrt.",
-          flags: [MessageFlags.Ephemeral],
-        });
+        return replyEphemeral(interaction, "Der Zielnutzer hat kein aktives Konto oder ist gesperrt.");
       }
       let transfer;
       try {
@@ -13603,10 +13409,7 @@ async function handleSlashCommand(interaction) {
         );
       } catch (error) {
         console.error("Überweisung fehlgeschlagen:", error);
-        return interaction.reply({
-          content: "Die Überweisung ist fehlgeschlagen. Bitte versuche es erneut.",
-          flags: [MessageFlags.Ephemeral],
-        });
+        return replyEphemeral(interaction, "Die Überweisung ist fehlgeschlagen. Bitte versuche es erneut.");
       }
       userData.balance = transfer.fromBalance;
       targetData.balance = transfer.toBalance;
@@ -13644,29 +13447,18 @@ async function handleSlashCommand(interaction) {
     }
     if (subCommand === "status") {
       if (!hasEcoRole) {
-        return interaction.reply({
-          content:
-            "Du hast noch kein Konto. Nutze `/bank create`, um dich zu registrieren.",
-          flags: [MessageFlags.Ephemeral],
-        });
+        return replyEphemeral(interaction, "Du hast noch kein Konto. Nutze `/bank create`, um dich zu registrieren.");
       }
       const userData = await getEcoData(user.id);
       if (userData.blocked) {
-        return interaction.reply({
-          content:
-            "Dein Konto ist aktuell gesperrt. Bitte wende dich an den Support.",
-          flags: [MessageFlags.Ephemeral],
-        });
+        return replyEphemeral(interaction, "Dein Konto ist aktuell gesperrt. Bitte wende dich an den Support.");
       }
       await user
         .send({
           content: `$1`,
         })
         .catch(noop);
-      return interaction.reply({
-        content: "Dein aktueller Kontostand wurde dir per DM zugestellt.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Dein aktueller Kontostand wurde dir per DM zugestellt.");
       console.log(`<@${user.id}> hat seinen Kontostand eingesehen.`);
     }
   }
@@ -13675,11 +13467,7 @@ async function handleSlashCommand(interaction) {
     const reason = options.getString("grund");
     const ms = parseDuration(timeStr);
     if (!ms || ms < 10000) {
-      return interaction.reply({
-        content:
-          "Ungültige Zeitangabe. Mindestens 10 Sekunden (z.B. 10s, 5m, 1h, 2d).",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Ungültige Zeitangabe. Mindestens 10 Sekunden (z.B. 10s, 5m, 1h, 2d).");
     }
     const reminderData = (await getRData("reminders")) || { reminders: [] };
     const newReminder = {
@@ -13717,28 +13505,18 @@ async function handleSlashCommand(interaction) {
       !member.roles.cache.has(config.roles.team) &&
       !member.permissions.has(PermissionsBitField.Flags.ManageMessages)
     ) {
-      return interaction.reply({
-        content: "Keine Berechtigung.",
-        flags: [MessageFlags.Ephemeral],
-      });
+      return replyEphemeral(interaction, "Keine Berechtigung.");
     }
     const subCommand = options.getSubcommand();
     let networks = (await getSaData("alt_networks")) || {};
     if (subCommand === "add") {
-      const input1 = options.getString("account_1").replace(/[<@!>]/g, "");
-      const input2 = options.getString("account_2").replace(/[<@!>]/g, "");
-      if (!/^\d{17,20}$/.test(input1) || !/^\d{17,20}$/.test(input2)) {
-        return interaction.reply({
-          content: "Ungültige IDs oder Erwähnungen angegeben.",
-          flags: [MessageFlags.Ephemeral],
-        });
+      const input1 = parseDiscordId(options.getString("account_1"));
+      const input2 = parseDiscordId(options.getString("account_2"));
+      if (!input1 || !input2) {
+        return replyEphemeral(interaction, "Ungültige IDs oder Erwähnungen angegeben.");
       }
       if (input1 === input2) {
-        return interaction.reply({
-          content:
-            "Ein Account kann nicht mit sich selbst verknüpft werden.",
-          flags: [MessageFlags.Ephemeral],
-        });
+        return replyEphemeral(interaction, "Ein Account kann nicht mit sich selbst verknüpft werden.");
       }
       let list1 = networks[input1] || [];
       let list2 = networks[input2] || [];
@@ -13748,10 +13526,7 @@ async function handleSlashCommand(interaction) {
         networks[id] = finalGroup.filter((uid) => uid !== id);
       }
       await setSaData("alt_networks", networks);
-      await interaction.reply({
-        content: `Die Accounts <@${input1}> und <@${input2}> wurden erfolgreich verknüpft.`,
-        flags: [MessageFlags.Ephemeral],
-      });
+      await replyEphemeral(interaction, `Die Accounts <@${input1}> und <@${input2}> wurden erfolgreich verknüpft.`);
       const logChannel = client.channels.cache.get(config.channels.logs);
       if (logChannel) {
         const logEmbed = new EmbedBuilder()
@@ -13769,19 +13544,13 @@ async function handleSlashCommand(interaction) {
       console.log(`<@${user.id}> hat einen Zweitaccount verifiziert`);
     }
     if (subCommand === "remove") {
-      const targetId = options.getString("nutzer").replace(/[<@!>]/g, "");
-      if (!/^\d{17,20}$/.test(targetId)) {
-        return interaction.reply({
-          content: "Ungültige ID oder Erwähnung angegeben.",
-          flags: [MessageFlags.Ephemeral],
-        });
+      const targetId = parseDiscordId(options.getString("nutzer"));
+      if (!targetId) {
+        return replyEphemeral(interaction, "Ungültige ID oder Erwähnung angegeben.");
       }
       const linkedWith = networks[targetId];
       if (!linkedWith || linkedWith.length === 0) {
-        return interaction.reply({
-          content: "Für diesen Account existieren keine Verknüpfungen.",
-          flags: [MessageFlags.Ephemeral],
-        });
+        return replyEphemeral(interaction, "Für diesen Account existieren keine Verknüpfungen.");
       }
       const fullGroup = [targetId, ...linkedWith];
       delete networks[targetId];
@@ -13794,10 +13563,7 @@ async function handleSlashCommand(interaction) {
         }
       }
       await setSaData("alt_networks", networks);
-      await interaction.reply({
-        content: `Der Account <@${targetId}> wurde aus dem Netzwerk gelöst.`,
-        flags: [MessageFlags.Ephemeral],
-      });
+      await replyEphemeral(interaction, `Der Account <@${targetId}> wurde aus dem Netzwerk gelöst.`);
       const logChannel = client.channels.cache.get(config.channels.logs);
       if (logChannel) {
         const logEmbed = new EmbedBuilder()
