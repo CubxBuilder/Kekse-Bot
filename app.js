@@ -13455,11 +13455,11 @@ async function handleSlashCommand(interaction) {
       }
       await user
         .send({
-          content: `$1`,
+          content: `Dein aktueller Kontostand beträgt: **${userData.balance || 0} Kekse**`,
         })
         .catch(noop);
-      return replyEphemeral(interaction, "Dein aktueller Kontostand wurde dir per DM zugestellt.");
       console.log(`<@${user.id}> hat seinen Kontostand eingesehen.`);
+      return replyEphemeral(interaction, "Du hast deinen Kontostand per DM erhalten.");
     }
   }
   if (commandName === "remind") {
