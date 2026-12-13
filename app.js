@@ -2888,23 +2888,24 @@ async function runBankAdmin(ctx) {
     return ctx.say("incorrect amount");
   }
   const targetData = await getEcoData(targetId);
-  let currentBalance = targetData.balance || 0;
-  if (ctx.sub === "add") {
-    currentBalance += amount;
-    console.log(`<@${targetId}> erhält ${amount} Kekse.`);
-  } else {
-    currentBalance = Math.max(0, currentBalance - amount);
-    console.log(`<@${targetId}> verliert ${amount} Kekse`);
+  const balanceBefore = targetData.balance || 0;
+  const delta =
+    ctx.sub === "add" ? amount : -Math.min(balanceBefore, amount);
+  let currentBalance = balanceBefore;
+  if (delta !== 0) {
+    currentBalance = await adjustBalance(
+      targetId,
+      delta,
+      ctx.sub === "add" ? "Admin-Gutschrift" : "Admin-Abzug",
+    );
   }
-  targetData.balance = currentBalance;
-  await setEcoData(targetId, targetData);
   const logEmbed = new EmbedBuilder()
     .setTitle("Konto-Aktualisierung")
     .setDescription(`Konto von <@${targetId}> wurde aktualisiert.`)
     .addFields(
       {
         name: "Aktion",
-        value: ctx.sub === "add" ? `+${amount} Kekse` : `-${amount} Kekse`,
+        value: delta >= 0 ? `+${delta} Kekse` : `${delta} Kekse`,
       },
       { name: "Neuer Kontostand", value: `${currentBalance} Kekse` },
     )
