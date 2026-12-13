@@ -1021,6 +1021,21 @@ async function claimDaily(member) {
 
   return { ok: true, text: lines.join("\n") };
 }
+function buildHighscoreEmbed() {
+  const current = Math.max(Math.abs(countingData.currentNumber) - 1, 0);
+  const record = Math.max(countingData.highscore || 0, current);
+  const holder =
+    countingData.highscore === record && countingData.highscoreBy
+      ? `\nErreicht von <@${countingData.highscoreBy}> am <t:${Math.floor(countingData.highscoreAt / 1000)}:D>`
+      : "";
+  return new EmbedBuilder()
+    .setTitle(":trophy: Counting-Highscore")
+    .setDescription(
+      `Der Highscore liegt bei **${record}**.${holder}\n\nAktueller Stand: **${current}**`,
+    )
+    .setColor(EMBED_COLOR)
+    .setFooter({ text: "Kekse Clan" });
+}
 function buildStreakEmbed(member, data) {
   const status = getDailyStatus(data);
   const multiplier = getDailyMultiplier(member);
@@ -6090,19 +6105,7 @@ export async function initCounting(client) {
       return;
     }
     if (!syncMode && msg.content === "!highscore") {
-      const current = Math.max(Math.abs(countingData.currentNumber) - 1, 0);
-      const record = Math.max(countingData.highscore || 0, current);
-      const holder =
-        countingData.highscore === record && countingData.highscoreBy
-          ? `\nErreicht von <@${countingData.highscoreBy}> am <t:${Math.floor(countingData.highscoreAt / 1000)}:D>`
-          : "";
-      const embed = new EmbedBuilder()
-        .setTitle(":trophy: Counting-Highscore")
-        .setDescription(
-          `Der Highscore liegt bei **${record}**.${holder}\n\nAktueller Stand: **${current}**`,
-        )
-        .setColor(EMBED_COLOR)
-        .setFooter({ text: "Kekse Clan" });
+      const embed = buildHighscoreEmbed();
       console.log(`Reply ${msg.author.username}: [highscore]`);
       await msg.reply({ embeds: [embed] }).catch(noop);
       return;
@@ -12895,6 +12898,37 @@ const commands = [
     .setContexts(0)
     .setIntegrationTypes(0),
   new SlashCommandBuilder()
+    .setName("daily")
+    .setDescription("Hole dir deine täglichen Kekse ab")
+    .setContexts(0)
+    .setIntegrationTypes(0),
+  new SlashCommandBuilder()
+    .setName("streak")
+    .setDescription("Zeigt deine aktuelle Daily-Streak")
+    .setContexts(0)
+    .setIntegrationTypes(0),
+  new SlashCommandBuilder()
+    .setName("highscore")
+    .setDescription("Zeigt den Highscore im Counting-System")
+    .setContexts(0)
+    .setIntegrationTypes(0),
+  new SlashCommandBuilder()
+    .setName("inventory")
+    .setDescription("Öffne dein Inventar und aktiviere deine Items")
+    .setContexts(0)
+    .setIntegrationTypes(0),
+  new SlashCommandBuilder()
+    .setName("crash")
+    .setDescription("Steige aus, bevor der Multiplikator abstürzt")
+    .addIntegerOption((opt) =>
+      opt
+        .setName("einsatz")
+        .setDescription("Einsatz in Keksen")
+        .setRequired(true),
+    )
+    .setContexts(0)
+    .setIntegrationTypes(0),
+  new SlashCommandBuilder()
     .setName("dashboard-verify")
     .setDescription("Bestätigt eine Dashboard-Anmeldung")
     .addStringOption((opt) =>
@@ -13026,6 +13060,37 @@ async function handleSlashCommand(interaction) {
     const payload = { content: result.text };
     if (!result.ok) payload.flags = [MessageFlags.Ephemeral];
     return interaction.reply(payload);
+  }
+  if (commandName === "daily") {
+    const result = await claimDaily(member);
+    console.log(`Reply ${user.username}: ${result.text}`);
+    return interaction.reply({
+      content: result.text,
+      allowedMentions: { parse: [] },
+    });
+  }
+  if (commandName === "streak") {
+    const accountError = await getAccountError(member);
+    if (accountError) return replyEphemeral(interaction, accountError);
+    const streakData = await getEcoData(user.id);
+    console.log(`Reply ${user.username}: [streak]`);
+    return interaction.reply({
+      embeds: [buildStreakEmbed(member, streakData)],
+    });
+  }
+  if (commandName === "highscore") {
+    console.log(`Reply ${user.username}: [highscore]`);
+    return interaction.reply({ embeds: [buildHighscoreEmbed()] });
+  }
+  if (commandName === "inventory") {
+    const accountError = await getAccountError(member);
+    if (accountError) return replyEphemeral(interaction, accountError);
+    console.log(`<@${user.id}> hat /inventory genutzt`);
+    console.log(`Reply ${user.username}: [inventory]`);
+    return showInventory(member, async function (payload) {
+      await interaction.reply(payload);
+      return interaction.fetchReply();
+    });
   }
   if (commandName === "send") {
     const targetChannel = options.getChannel("kanal");
