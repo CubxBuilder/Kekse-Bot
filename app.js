@@ -2104,126 +2104,759 @@ function startTradeCollector(session) {
     );
   });
 }
+async function startTrade(ctx) {
+  const targetId = parseDiscordId(ctx.targetArg);
+  if (!targetId) {
+    return ctx.fail("Nutzung: `!trade @User`");
+  }
+  if (targetId === ctx.member.id) {
+    return ctx.fail("Du kannst nicht mit dir selbst handeln.");
+  }
+  const target = await ctx.guild.members
+    .fetch(targetId)
+    .catch(function () {
+      return null;
+    });
+  if (!target || target.user.bot) {
+    return ctx.fail("User nicht gefunden.");
+  }
+  const ownError = await getAccountError(ctx.member);
+  if (ownError) return ctx.fail(ownError);
+  const targetError = await getAccountError(target, target.displayName);
+  if (targetError) return ctx.fail(targetError);
+  if (tradeSessions.has(ctx.member.id)) {
+    return ctx.fail("Du hast bereits einen offenen Trade.");
+  }
+  if (tradeSessions.has(target.id)) {
+    return ctx.fail(`${target.displayName} ist gerade in einem Trade.`);
+  }
+  const session = {
+    a: createTradeSide(ctx.member),
+    b: createTradeSide(target),
+    message: null,
+    command: ctx.command,
+    queue: Promise.resolve(),
+    closed: false,
+    executing: false,
+    endText: null,
+  };
+  tradeSessions.set(session.a.id, session);
+  tradeSessions.set(session.b.id, session);
+  const invite = await ctx.send({
+      content: `<@${target.id}>, <@${ctx.member.id}> möchte mit dir handeln.`,
+      components: [
+        new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId("trade_accept")
+            .setLabel("Annehmen")
+            .setStyle(ButtonStyle.Success),
+          new ButtonBuilder()
+            .setCustomId("trade_decline")
+            .setLabel("Ablehnen")
+            .setStyle(ButtonStyle.Danger),
+        ),
+      ],
+      allowedMentions: { users: [target.id] },
+    })
+    .catch(function () {
+      return null;
+    });
+  if (!invite) {
+    releaseTrade(session);
+    return;
+  }
+  session.message = invite;
+  console.log(
+    `<@${ctx.member.id}> hat <@${target.id}> zu einem Trade eingeladen.`,
+  );
+  const collector = invite.createMessageComponentCollector({
+    componentType: ComponentType.Button,
+    time: TRADE_INVITE_MS,
+  });
+  collector.on("collect", async function (interaction) {
+    const isTarget = interaction.user.id === target.id;
+    const isStarter = interaction.user.id === ctx.member.id;
+    if (!isTarget && !isStarter) {
+      return interaction
+        .reply({
+          content: "Das ist nicht dein Trade.",
+          flags: [MessageFlags.Ephemeral],
+        })
+        .catch(function () {});
+    }
+    if (interaction.customId === "trade_accept") {
+      if (!isTarget) {
+        return interaction
+          .reply({
+            content: "Nur der eingeladene User kann annehmen.",
+            flags: [MessageFlags.Ephemeral],
+          })
+          .catch(function () {});
+      }
+      collector.stop("accepted");
+      await interaction
+        .update({
+          content: `<@${session.a.id}> ⇄ <@${session.b.id}>`,
+          embeds: [buildTradeEmbed(session)],
+          components: buildTradeRows(),
+          allowedMentions: { parse: [] },
+        })
+        .catch(function () {});
+      startTradeCollector(session);
+      return;
+    }
+    session.endText = isTarget
+      ? `${target.displayName} hat den Trade abgelehnt.`
+      : `${ctx.member.displayName} hat die Anfrage zurückgezogen.`;
+    await interaction.deferUpdate().catch(function () {});
+    collector.stop("declined");
+  });
+  collector.on("end", function (collected, reason) {
+    if (reason === "accepted") return;
+    closeTrade(
+      session,
+      session.endText || "Die Trade-Anfrage ist abgelaufen.",
+    );
+  });
+
+}
+async function failDeferred(interaction, text) {
+  await interaction.deleteReply().catch(noop);
+  return interaction.followUp({
+    content: text,
+    flags: [MessageFlags.Ephemeral],
+  }).catch(noop);
+}
+async function runSlashTrade(interaction) {
+  await interaction.deferReply();
+  return startTrade({
+    member: interaction.member,
+    guild: interaction.guild,
+    targetArg: interaction.options.getUser("nutzer").id,
+    command: null,
+    send: function (payload) {
+      return interaction.editReply(payload);
+    },
+    fail: function (text) {
+      return failDeferred(interaction, text);
+    },
+  });
+}
 function initTrade(client) {
   client.on("messageCreate", async function (msg) {
     if (msg.author.bot || !msg.guild || !msg.member) return;
     const match = msg.content.match(/^!trade(?:\s+(\S+))?\s*$/i);
     if (!match) return;
-    const targetId = parseDiscordId(match[1]);
-    if (!targetId) {
-      return denyReply(msg, "Nutzung: `!trade @User`");
-    }
-    if (targetId === msg.author.id) {
-      return denyReply(msg, "Du kannst nicht mit dir selbst handeln.");
-    }
-    const target = await msg.guild.members
-      .fetch(targetId)
-      .catch(function () {
-        return null;
-      });
-    if (!target || target.user.bot) {
-      return denyReply(msg, "User nicht gefunden.");
-    }
-    const ownError = await getAccountError(msg.member);
-    if (ownError) return denyReply(msg, ownError);
-    const targetError = await getAccountError(target, target.displayName);
-    if (targetError) return denyReply(msg, targetError);
-    if (tradeSessions.has(msg.author.id)) {
-      return denyReply(msg, "Du hast bereits einen offenen Trade.");
-    }
-    if (tradeSessions.has(target.id)) {
-      return denyReply(msg, `${target.displayName} ist gerade in einem Trade.`);
-    }
-    const session = {
-      a: createTradeSide(msg.member),
-      b: createTradeSide(target),
-      message: null,
+    return startTrade({
+      member: msg.member,
+      guild: msg.guild,
+      targetArg: match[1],
       command: msg,
-      queue: Promise.resolve(),
-      closed: false,
-      executing: false,
-      endText: null,
-    };
-    tradeSessions.set(session.a.id, session);
-    tradeSessions.set(session.b.id, session);
-    const invite = await msg.channel
-      .send({
-        content: `<@${target.id}>, <@${msg.author.id}> möchte mit dir handeln.`,
-        components: [
-          new ActionRowBuilder().addComponents(
-            new ButtonBuilder()
-              .setCustomId("trade_accept")
-              .setLabel("Annehmen")
-              .setStyle(ButtonStyle.Success),
-            new ButtonBuilder()
-              .setCustomId("trade_decline")
-              .setLabel("Ablehnen")
-              .setStyle(ButtonStyle.Danger),
-          ),
-        ],
-        allowedMentions: { users: [target.id] },
-      })
-      .catch(function () {
-        return null;
-      });
-    if (!invite) {
-      releaseTrade(session);
-      return;
-    }
-    session.message = invite;
-    console.log(
-      `<@${msg.author.id}> hat <@${target.id}> zu einem Trade eingeladen.`,
-    );
-    const collector = invite.createMessageComponentCollector({
-      componentType: ComponentType.Button,
-      time: TRADE_INVITE_MS,
-    });
-    collector.on("collect", async function (interaction) {
-      const isTarget = interaction.user.id === target.id;
-      const isStarter = interaction.user.id === msg.author.id;
-      if (!isTarget && !isStarter) {
-        return interaction
-          .reply({
-            content: "Das ist nicht dein Trade.",
-            flags: [MessageFlags.Ephemeral],
-          })
-          .catch(function () {});
-      }
-      if (interaction.customId === "trade_accept") {
-        if (!isTarget) {
-          return interaction
-            .reply({
-              content: "Nur der eingeladene User kann annehmen.",
-              flags: [MessageFlags.Ephemeral],
-            })
-            .catch(function () {});
-        }
-        collector.stop("accepted");
-        await interaction
-          .update({
-            content: `<@${session.a.id}> ⇄ <@${session.b.id}>`,
-            embeds: [buildTradeEmbed(session)],
-            components: buildTradeRows(),
-            allowedMentions: { parse: [] },
-          })
-          .catch(function () {});
-        startTradeCollector(session);
-        return;
-      }
-      session.endText = isTarget
-        ? `${target.displayName} hat den Trade abgelehnt.`
-        : `${msg.member.displayName} hat die Anfrage zurückgezogen.`;
-      await interaction.deferUpdate().catch(function () {});
-      collector.stop("declined");
-    });
-    collector.on("end", function (collected, reason) {
-      if (reason === "accepted") return;
-      closeTrade(
-        session,
-        session.endText || "Die Trade-Anfrage ist abgelaufen.",
-      );
+      send: function (payload) {
+        return msg.channel.send(payload);
+      },
+      fail: function (text) {
+        return denyReply(msg, text);
+      },
     });
   });
+}
+async function startMultiplayerCoinflip(ctx) {
+  const targetUser = ctx.targetUser;
+  const betAmount = ctx.bet;
+  if (!targetUser || isNaN(betAmount) || betAmount <= 0) {
+    return ctx.fail("Nutzung: `!coinflip @User <Einsatz>`");
+  }
+  if (targetUser.id === ctx.userId) {
+    return ctx.fail("Du kannst nicht gegen dich selbst spielen.");
+  }
+  if (ctx.channelId !== config.channels.casino) {
+    return ctx.fail(`Nur in <#${config.channels.casino}> nutzbar.`);
+  }
+  const challengerData = await getEcoData(ctx.userId);
+  const challengedData = await getEcoData(targetUser.id);
+  if (challengerData.blocked || challengedData.blocked) {
+    return ctx.fail("Eines der Konten ist gesperrt.");
+  }
+  if ((challengerData.balance || 0) < betAmount) {
+    return ctx.fail("Du hast nicht genug Kekse.");
+  }
+  if ((challengedData.balance || 0) < betAmount) {
+    return ctx.fail(`<@${targetUser.id}> hat nicht genug Kekse.`);
+  }
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(
+        `cf_accept_${ctx.userId}_${targetUser.id}_${betAmount}`,
+      )
+      .setLabel("Annehmen")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId(`cf_decline_${ctx.userId}_${targetUser.id}`)
+      .setLabel("Ablehnen")
+      .setStyle(ButtonStyle.Danger),
+  );
+  console.log(
+    `<@${targetUser.id}> wurde von <@${ctx.userId}> zu einem Coinflip um ${betAmount} Kekse herausgefordert.`,
+  );
+  const challengeMsg = await ctx.send({
+    content: `<@${targetUser.id}>, du wurdest von <@${ctx.userId}> zu einem Coinflip um **${betAmount} Kekse** herausgefordert.`,
+    components: [row],
+  });
+  const collector = challengeMsg.createMessageComponentCollector({
+    filter: (i) => i.user.id === targetUser.id,
+    componentType: ComponentType.Button,
+    time: 30000,
+    max: 1,
+  });
+  collector.on("collect", async (interaction) => {
+    if (interaction.customId.startsWith("cf_decline_")) {
+      console.log(`<@${targetUser.id}> hat die Herausforderung abgelehnt.`);
+      await interaction.update({
+        content: `<@${targetUser.id}> hat die Herausforderung abgelehnt.`,
+        components: [],
+      });
+      return collector.stop();
+    }
+    const freshChallenger = await getEcoData(ctx.userId);
+    const freshChallenged = await getEcoData(targetUser.id);
+    if (
+      freshChallenger.blocked ||
+      freshChallenged.blocked ||
+      (freshChallenger.balance || 0) < betAmount ||
+      (freshChallenged.balance || 0) < betAmount
+    ) {
+      await interaction.update({
+        content:
+          "Das Spiel wurde abgebrochen, weil ein Konto gesperrt ist oder nicht genug Kekse hat.",
+        components: [],
+      });
+      return collector.stop();
+    }
+    const flip = Math.random() < 0.5;
+    const winner = flip ? ctx.user : targetUser;
+    const loser = flip ? targetUser : ctx.user;
+    const paid = await tryTransfer(
+      loser.id,
+      winner.id,
+      betAmount,
+      "Multiplayer Coinflip",
+    );
+    if (!paid) {
+      await interaction.update({
+        content:
+          "Das Spiel wurde abgebrochen, weil ein Konto nicht genug Kekse hat.",
+        components: [],
+      });
+      return collector.stop();
+    }
+    console.log(
+      `<@${winner.id}> hat <@${loser.id}> in einem Coinflip um ${betAmount} besiegt.`,
+    );
+    const resultEmbed = casinoEmbed({
+      title: "Coinflip",
+      description: `<@${ctx.userId}> gegen <@${targetUser.id}> | Einsatz: **${betAmount} Kekse**`,
+      headline: "**Gewinner**",
+      detail: `<@${winner.id}> gewinnt gegen <@${loser.id}>.`,
+      outcome: "Gewonnen!",
+      amount: `+${betAmount} Kekse`,
+      footer: "Kekse Clan Casino | Multiplayer Coinflip",
+    });
+    await interaction.update({
+      content: "",
+      embeds: [resultEmbed],
+      components: [],
+    });
+    collector.stop();
+  });
+  collector.on("end", (_, reason) => {
+    if (reason === "time") {
+      console.log(`Herausforderung abgebrochen.`);
+      challengeMsg
+        .edit({ content: "Die Anfrage ist abgelaufen.", components: [] })
+        .catch(noop);
+    }
+  });
+
+}
+async function startMultiplayerSsp(ctx) {
+  const targetUser = ctx.targetUser;
+  const betAmount = ctx.bet;
+  if (!targetUser || isNaN(betAmount) || betAmount <= 0) {
+    return ctx.fail("Nutzung: `!ssp @User <Einsatz>`");
+  }
+  if (targetUser.id === ctx.userId) {
+    return ctx.fail("Du kannst nicht gegen dich selbst spielen.");
+  }
+  if (ctx.channelId !== config.channels.casino) {
+    return ctx.fail(`Nur in <#${config.channels.casino}> nutzbar.`);
+  }
+  const challengerData = await getEcoData(ctx.userId);
+  const challengedData = await getEcoData(targetUser.id);
+  if ((challengerData.balance || 0) < betAmount) {
+    return ctx.fail("Du hast nicht genug Kekse.");
+  }
+  if ((challengedData.balance || 0) < betAmount) {
+    return ctx.fail(`<@${targetUser.id}> hat nicht genug Kekse.`);
+  }
+  const SSP_EMOJI = {
+    schere: ":scissors:",
+    stein: ":rock:",
+    papier: ":page_facing_up:",
+  };
+  const beats = { schere: "papier", stein: "schere", papier: "stein" };
+  const makeChoiceRow = (userId) =>
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`ssp_${userId}_schere`)
+        .setLabel("Schere")
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId(`ssp_${userId}_stein`)
+        .setLabel("Stein")
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId(`ssp_${userId}_papier`)
+        .setLabel("Papier")
+        .setStyle(ButtonStyle.Primary),
+    );
+  const inviteRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(
+        `ssp_invite_accept_${ctx.userId}_${targetUser.id}_${betAmount}`,
+      )
+      .setLabel("Annehmen")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId(`ssp_invite_decline_${ctx.userId}`)
+      .setLabel("Ablehnen")
+      .setStyle(ButtonStyle.Danger),
+  );
+  const inviteMsg = await ctx.send({
+    content: `<@${targetUser.id}>, du wurdest von <@${ctx.userId}> zu **Schere Stein Papier** um **${betAmount} Kekse** herausgefordert!`,
+    components: [inviteRow],
+  });
+  console.log(
+    `<@${ctx.userId}> hat <@${targetUser.id}> zu Schere Stein Papier um ${betAmount} Kekse herausgefordert.`,
+  );
+  const inviteCollector = inviteMsg.createMessageComponentCollector({
+    filter: (i) => i.user.id === targetUser.id,
+    componentType: ComponentType.Button,
+    time: 30000,
+    max: 1,
+  });
+  inviteCollector.on("collect", async (inviteInt) => {
+    if (inviteInt.customId.startsWith("ssp_invite_decline_")) {
+      console.log(`<@${targetUser.id}> hat abgelehnt.`);
+      return inviteInt.update({
+        content: `<@${targetUser.id}> hat abgelehnt.`,
+        components: [],
+      });
+    }
+    console.log(`<@${targetUser.id}> hat die Herausforderung angenommen.`);
+    await inviteInt.update({
+      content: `Herausforderung angenommen! Beide Spieler wählen jetzt per DM.`,
+      components: [],
+    });
+    const choices = {};
+    const askChoice = async (playerUser) => {
+      try {
+        const dm = await playerUser.send({
+          content: `Wähle für das Spiel gegen <@${playerUser.id === ctx.userId ? targetUser.id : ctx.userId}> (Einsatz: **${betAmount} Kekse**):`,
+          components: [makeChoiceRow(playerUser.id)],
+        });
+        return new Promise((resolve) => {
+          const dmCollector = dm.createMessageComponentCollector({
+            filter: (i) => i.user.id === playerUser.id,
+            componentType: ComponentType.Button,
+            time: 60000,
+            max: 1,
+          });
+          dmCollector.on("collect", async (i) => {
+            const choice = i.customId.split("_")[2];
+            choices[playerUser.id] = choice;
+            console.log(`<@${playerUser.id}> hat gewählt. (${choice})`);
+            await i.update({
+              content: `Du hast **${SSP_EMOJI[choice]} ${choice}** gewählt. Warte auf deinen Gegner...`,
+              components: [],
+            });
+            resolve(choice);
+          });
+          dmCollector.on("end", (_, reason) => {
+            if (reason === "time") {
+              console.log(`Herausforderung abgebrochen.`);
+              choices[playerUser.id] = choices[playerUser.id] || null;
+              resolve(null);
+            }
+          });
+        });
+      } catch {
+        choices[playerUser.id] = null;
+        return null;
+      }
+    };
+    await Promise.all([askChoice(ctx.user), askChoice(targetUser)]);
+    const c1 = choices[ctx.userId];
+    const c2 = choices[targetUser.id];
+    if (!c1 || !c2) {
+      const whoTimeout = !c1 ? ctx.user : targetUser;
+      console.log(
+        `<@${whoTimeout.id}> hat nicht rechtzeitig gewählt. Herausforderung abgebrochen.`,
+      );
+      return inviteMsg.channel.send(
+        `<@${whoTimeout.id}> hat nicht rechtzeitig gewählt. Das Spiel wurde abgebrochen.`,
+      );
+    }
+    const freshChallenger = await getEcoData(ctx.userId);
+    const freshChallenged = await getEcoData(targetUser.id);
+    if (
+      freshChallenger.blocked ||
+      freshChallenged.blocked ||
+      (freshChallenger.balance || 0) < betAmount ||
+      (freshChallenged.balance || 0) < betAmount
+    ) {
+      return inviteMsg.channel.send(
+        "Das Spiel wurde abgebrochen, weil ein Konto gesperrt ist oder nicht genug Kekse hat.",
+      );
+    }
+    let resultText;
+    let winner = null;
+    let loser = null;
+    if (c1 === c2) {
+      resultText = `**Unentschieden!** Beide haben ${c1} gewählt.`;
+      console.log(`Herausforderung beendet. Unentschieden.`);
+    } else if (beats[c1] === c2) {
+      winner = ctx.user;
+      loser = targetUser;
+      const paidSsp = await tryTransfer(
+        loser.id,
+        winner.id,
+        betAmount,
+        "Multiplayer SSP",
+      );
+      if (!paidSsp) {
+        return inviteMsg.channel.send(
+          "Das Spiel wurde abgebrochen, weil ein Konto nicht genug Kekse hat.",
+        );
+      }
+      console.log(
+        `<@${winner.id}> hat <@${loser.id}> in Schere Stein Papier um ${betAmount} Kekse besiegt.`,
+      );
+      resultText = `**Gewinner:** <@${winner.id}> ${SSP_EMOJI[c1]} **+${betAmount} Kekse**\n**Verlierer:** <@${loser.id}> ${SSP_EMOJI[c2]} **-${betAmount} Kekse**`;
+    } else {
+      winner = targetUser;
+      loser = ctx.user;
+      const paidSsp2 = await tryTransfer(
+        loser.id,
+        winner.id,
+        betAmount,
+        "Multiplayer SSP",
+      );
+      if (!paidSsp2) {
+        return inviteMsg.channel.send(
+          "Das Spiel wurde abgebrochen, weil ein Konto nicht genug Kekse hat.",
+        );
+      }
+      console.log(
+        `<@${winner.id}> hat <@${loser.id}> in Schere Stein Papier um ${betAmount} Kekse besiegt.`,
+      );
+      resultText = `**Gewinner:** <@${winner.id}> ${SSP_EMOJI[c2]} **+${betAmount} Kekse**\n**Verlierer:** <@${loser.id}> ${SSP_EMOJI[c1]} **-${betAmount} Kekse**`;
+    }
+    const resultEmbed = casinoEmbed({
+      title: "Schere Stein Papier",
+      description: `Einsatz: **${betAmount} Kekse**`,
+      headline: `**${SSP_EMOJI[c1]} ${c1}  |  ${SSP_EMOJI[c2]} ${c2}**`,
+      detail: `<@${ctx.userId}> gegen <@${targetUser.id}>`,
+      outcome: winner ? "Gewonnen!" : "Unentschieden",
+      amount: winner
+        ? `<@${winner.id}> erhält +${betAmount} Kekse`
+        : "Einsatz zurück",
+      footer: "Kekse Clan Casino | Multiplayer SSP",
+    });
+    await inviteMsg.channel.send({ embeds: [resultEmbed] });
+  });
+  inviteCollector.on("end", (collected, reason) => {
+    if (reason === "time") {
+      console.log(`Herausforderung abgebrochen.`);
+      inviteMsg
+        .edit({ content: "Die Anfrage ist abgelaufen.", components: [] })
+        .catch(noop);
+    }
+  });
+
+}
+function createTextDuelContext(msg, args) {
+  return {
+    userId: msg.author.id,
+    username: msg.author.username,
+    user: msg.author,
+    member: msg.member,
+    guild: msg.guild,
+    channelId: msg.channelId,
+    targetUser: msg.mentions.users.first(),
+    bet: parseInt(args[2]),
+    send: function (payload) {
+      return msg.channel.send(payload);
+    },
+    fail: function (text) {
+      console.log(`Reply ${msg.author.username}: ${text}`);
+      return msg.reply({ content: text, flags: [MessageFlags.Ephemeral] });
+    },
+  };
+}
+function createSlashDuelContext(interaction) {
+  return {
+    userId: interaction.user.id,
+    username: interaction.user.username,
+    user: interaction.user,
+    member: interaction.member,
+    guild: interaction.guild,
+    channelId: interaction.channelId,
+    targetUser: interaction.options.getUser("gegner"),
+    bet: interaction.options.getInteger("einsatz"),
+    send: async function (payload) {
+      await interaction.reply(payload);
+      return interaction.fetchReply();
+    },
+    fail: function (text) {
+      console.log(`Reply ${interaction.user.username}: ${text}`);
+      return replyEphemeral(interaction, text);
+    },
+  };
+}
+async function startPayall(ctx) {
+  const amount = ctx.amount;
+
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    return ctx.fail("Nutzung: `!bank payall <Betrag pro Konto>`");
+  }
+
+  if (!ctx.hasEcoRole) {
+    return ctx.fail(ACCOUNT_REQUIRED_TEXT);
+  }
+
+  if (payallBusy.has(ctx.userId)) {
+    return ctx.fail("Du hast bereits eine offene Überweisung.");
+  }
+
+  const loadRecipients = async function () {
+    const members = [...ctx.guild.members.cache.values()].filter(
+      function (m) {
+        return (
+          !m.user.bot &&
+          m.id !== ctx.userId &&
+          m.roles.cache.has(config.roles.economy)
+        );
+      },
+    );
+
+    const loaded = await Promise.all(
+      members.map(async function (m) {
+        return { id: m.id, data: await getEcoData(m.id) };
+      }),
+    );
+
+    return loaded.filter(function (r) {
+      return r.data && r.data.username && !r.data.blocked;
+    });
+  };
+
+  const senderData = await getEcoData(ctx.userId);
+
+  if (senderData.blocked) {
+    return ctx.fail(ACCOUNT_BLOCKED_TEXT);
+  }
+
+  const preview = await loadRecipients();
+
+  if (!preview.length) {
+    return ctx.fail("Es gibt keine anderen aktiven Konten.");
+  }
+
+  const previewTotal = amount * preview.length;
+
+  if (
+    !Number.isSafeInteger(previewTotal) ||
+    previewTotal > (senderData.balance || 0)
+  ) {
+    return ctx.fail(`Du hast nicht genug Kekse. Für **${preview.length} Konten** brauchst du **${previewTotal} Kekse**.`);
+  }
+
+  payallBusy.add(ctx.userId);
+
+  const confirmRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("payall_confirm")
+      .setLabel("Bestätigen")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId("payall_cancel")
+      .setLabel("Abbrechen")
+      .setStyle(ButtonStyle.Danger),
+  );
+
+  let confirmMsg;
+
+  try {
+    confirmMsg = await ctx.send({
+      content: `Du überweist **${amount} Kekse** an **${preview.length} Konten**. Insgesamt werden **${previewTotal} Kekse** von deinem Konto abgebucht.`,
+      components: [confirmRow],
+    });
+  } catch (error) {
+    payallBusy.delete(ctx.userId);
+    throw error;
+  }
+
+  const collector = confirmMsg.createMessageComponentCollector({
+    filter: function (i) {
+      return i.user.id === ctx.userId;
+    },
+    componentType: ComponentType.Button,
+    time: 30000,
+    max: 1,
+  });
+
+  collector.on("collect", async function (interaction) {
+    if (interaction.customId === "payall_cancel") {
+      return interaction.update({
+        content: "Abgebrochen.",
+        components: [],
+      });
+    }
+
+    await interaction.update({
+      content: "Überweisung läuft...",
+      components: [],
+    });
+
+    try {
+      const sender = await getEcoData(ctx.userId);
+      const recipients = await loadRecipients();
+      const total = amount * recipients.length;
+
+      if (
+        !recipients.length ||
+        sender.blocked ||
+        !Number.isSafeInteger(total) ||
+        total > (sender.balance || 0)
+      ) {
+        return confirmMsg
+          .edit({ content: "Die Überweisung wurde abgebrochen." })
+          .catch(noop);
+      }
+
+      const recipientData = await Promise.all(
+        recipients.map(async function (r) {
+          return {
+            id: r.id,
+            data: await getEcoData(r.id),
+          };
+        }),
+      );
+
+      if (
+        recipientData.some(function (r) {
+          return !r.data || !r.data.username || r.data.blocked;
+        })
+      ) {
+        return confirmMsg
+          .edit({ content: "Die Überweisung wurde abgebrochen." })
+          .catch(noop);
+      }
+
+      await removeBalance(
+        ctx.userId,
+        total,
+        `Payall an ${recipients.length} Konten`,
+      );
+
+      let delivered = 0;
+      try {
+        for (const r of recipientData) {
+          await addBalance(
+            r.id,
+            amount,
+            `Payall von ${sender.username || ctx.username}`,
+          );
+          delivered++;
+        }
+      } catch (error) {
+        const undelivered = (recipientData.length - delivered) * amount;
+        if (undelivered > 0) {
+          await adjustBalance(
+            ctx.userId,
+            undelivered,
+            "Payall (Rückerstattung)",
+          );
+        }
+        throw error;
+      }
+
+      console.log(
+        `<@${ctx.userId}> hat per !bank payall ${amount} Kekse an ${recipientData.length} Konten überwiesen (${total} Kekse).`,
+      );
+
+      await confirmMsg
+        .edit({
+          content: `<@${ctx.userId}> hat **${amount} Kekse** an **${recipientData.length} Konten** überwiesen.`,
+          allowedMentions: { parse: [] },
+        })
+        .catch(noop);
+    } catch (error) {
+      console.error("[Payall] Überweisungsfehler:", error);
+
+      await confirmMsg
+        .edit({
+          content: "Bei der Überweisung ist ein Fehler aufgetreten. Bitte prüfe die Kontostände.",
+        })
+        .catch(noop);
+    }
+  });
+
+  collector.on("end", function (collected, reason) {
+    payallBusy.delete(ctx.userId);
+
+    if (reason === "time") {
+      confirmMsg
+        .edit({
+          content: "Die Anfrage ist abgelaufen.",
+          components: [],
+        })
+        .catch(noop);
+    }
+  });
+
+  return;
+}
+function createTextPayallContext(msg, args) {
+  return {
+    userId: msg.author.id,
+    username: msg.author.username,
+    guild: msg.guild,
+    amount: Number(args[2]),
+    hasEcoRole: msg.member.roles.cache.has(config.roles.economy),
+    send: function (payload) {
+      return msg.reply(payload);
+    },
+    fail: function (text) {
+      return denyReply(msg, text);
+    },
+  };
+}
+function createSlashPayallContext(interaction) {
+  return {
+    userId: interaction.user.id,
+    username: interaction.user.username,
+    guild: interaction.guild,
+    amount: interaction.options.getInteger("betrag"),
+    hasEcoRole: interaction.member.roles.cache.has(config.roles.economy),
+    send: function (payload) {
+      return interaction.editReply(payload);
+    },
+    fail: function (text) {
+      return failDeferred(interaction, text);
+    },
+  };
 }
 const payallBusy = new Set();
 const userLocks = new Map();
@@ -3547,378 +4180,10 @@ export async function initEconomySystem(client) {
       );
     }
     if (command === "!coinflip") {
-      const targetUser = msg.mentions.users.first();
-      const betAmount = parseInt(args[2]);
-      if (!targetUser || isNaN(betAmount) || betAmount <= 0) {
-        console.log(
-          `Reply ${msg.author.username}: Nutzung: "!coinflip @User <Einsatz>"`,
-        );
-        return msg.reply({
-          content: "Nutzung: `!coinflip @User <Einsatz>`",
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-      if (targetUser.id === msg.author.id) {
-        console.log(
-          `Reply ${msg.author.username}: Du kannst nicht gegen dich selbst spielen.`,
-        );
-        return msg.reply({
-          content: "Du kannst nicht gegen dich selbst spielen.",
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-      if (msg.channelId !== config.channels.casino) {
-        console.log(`Reply ${msg.author.username}: Nur in #Casino nutzbar.`);
-        return msg.reply({
-          content: `Nur in <#${config.channels.casino}> nutzbar.`,
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-      const challengerData = await getEcoData(msg.author.id);
-      const challengedData = await getEcoData(targetUser.id);
-      if (challengerData.blocked || challengedData.blocked) {
-        return denyReply(msg, "Eines der Konten ist gesperrt.");
-      }
-      if ((challengerData.balance || 0) < betAmount) {
-        console.log(`Reply ${msg.author.username}: du hast nicht genug Kekse.`);
-        return msg.reply({
-          content: "Du hast nicht genug Kekse.",
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-      if ((challengedData.balance || 0) < betAmount) {
-        console.log(
-          `Reply ${msg.author.username}: <@${targetUser.id}> hat nicht genug Kekse.`,
-        );
-        return msg.reply({
-          content: `<@${targetUser.id}> hat nicht genug Kekse.`,
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-      const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId(
-            `cf_accept_${msg.author.id}_${targetUser.id}_${betAmount}`,
-          )
-          .setLabel("Annehmen")
-          .setStyle(ButtonStyle.Success),
-        new ButtonBuilder()
-          .setCustomId(`cf_decline_${msg.author.id}_${targetUser.id}`)
-          .setLabel("Ablehnen")
-          .setStyle(ButtonStyle.Danger),
-      );
-      console.log(
-        `<@${targetUser.id}> wurde von <@${msg.author.id}> zu einem Coinflip um ${betAmount} Kekse herausgefordert.`,
-      );
-      const challengeMsg = await msg.channel.send({
-        content: `<@${targetUser.id}>, du wurdest von <@${msg.author.id}> zu einem Coinflip um **${betAmount} Kekse** herausgefordert.`,
-        components: [row],
-      });
-      const collector = challengeMsg.createMessageComponentCollector({
-        filter: (i) => i.user.id === targetUser.id,
-        componentType: ComponentType.Button,
-        time: 30000,
-        max: 1,
-      });
-      collector.on("collect", async (interaction) => {
-        if (interaction.customId.startsWith("cf_decline_")) {
-          console.log(`<@${targetUser.id}> hat die Herausforderung abgelehnt.`);
-          await interaction.update({
-            content: `<@${targetUser.id}> hat die Herausforderung abgelehnt.`,
-            components: [],
-          });
-          return collector.stop();
-        }
-        const freshChallenger = await getEcoData(msg.author.id);
-        const freshChallenged = await getEcoData(targetUser.id);
-        if (
-          freshChallenger.blocked ||
-          freshChallenged.blocked ||
-          (freshChallenger.balance || 0) < betAmount ||
-          (freshChallenged.balance || 0) < betAmount
-        ) {
-          await interaction.update({
-            content:
-              "Das Spiel wurde abgebrochen, weil ein Konto gesperrt ist oder nicht genug Kekse hat.",
-            components: [],
-          });
-          return collector.stop();
-        }
-        const flip = Math.random() < 0.5;
-        const winner = flip ? msg.author : targetUser;
-        const loser = flip ? targetUser : msg.author;
-        const paid = await tryTransfer(
-          loser.id,
-          winner.id,
-          betAmount,
-          "Multiplayer Coinflip",
-        );
-        if (!paid) {
-          await interaction.update({
-            content:
-              "Das Spiel wurde abgebrochen, weil ein Konto nicht genug Kekse hat.",
-            components: [],
-          });
-          return collector.stop();
-        }
-        console.log(
-          `<@${winner.id}> hat <@${loser.id}> in einem Coinflip um ${betAmount} besiegt.`,
-        );
-        const resultEmbed = casinoEmbed({
-          title: "Coinflip",
-          description: `<@${msg.author.id}> gegen <@${targetUser.id}> | Einsatz: **${betAmount} Kekse**`,
-          headline: "**Gewinner**",
-          detail: `<@${winner.id}> gewinnt gegen <@${loser.id}>.`,
-          outcome: "Gewonnen!",
-          amount: `+${betAmount} Kekse`,
-          footer: "Kekse Clan Casino | Multiplayer Coinflip",
-        });
-        await interaction.update({
-          content: "",
-          embeds: [resultEmbed],
-          components: [],
-        });
-        collector.stop();
-      });
-      collector.on("end", (_, reason) => {
-        if (reason === "time") {
-          console.log(`Herausforderung abgebrochen.`);
-          challengeMsg
-            .edit({ content: "Die Anfrage ist abgelaufen.", components: [] })
-            .catch(noop);
-        }
-      });
+      return startMultiplayerCoinflip(createTextDuelContext(msg, args));
     }
     if (command === "!ssp") {
-      const targetUser = msg.mentions.users.first();
-      const betAmount = parseInt(args[2]);
-      if (!targetUser || isNaN(betAmount) || betAmount <= 0) {
-        console.log(
-          `Reply ${msg.author.username}: Nutzung: "!ssp @User <Einsatz>"`,
-        );
-        return msg.reply({
-          content: "Nutzung: `!ssp @User <Einsatz>`",
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-      if (targetUser.id === msg.author.id) {
-        console.log(
-          `Reply ${msg.author.username}: Du kannst nicht gegen dich selbst spielen.`,
-        );
-        return msg.reply({
-          content: "Du kannst nicht gegen dich selbst spielen.",
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-      if (msg.channelId !== config.channels.casino) {
-        console.log(`Reply ${msg.author.username}: Nur in #Casino nutzbar.`);
-        return msg.reply({
-          content: `Nur in <#${config.channels.casino}> nutzbar.`,
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-      const challengerData = await getEcoData(msg.author.id);
-      const challengedData = await getEcoData(targetUser.id);
-      if ((challengerData.balance || 0) < betAmount) {
-        console.log(`Reply ${msg.author.username}: Du hast nicht genug Kekse.`);
-        return msg.reply({
-          content: "Du hast nicht genug Kekse.",
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-      if ((challengedData.balance || 0) < betAmount) {
-        console.log(
-          `Reply ${msg.author.username}: <@${targetUser.id}> hat nicht genug Kekse.`,
-        );
-        return msg.reply({
-          content: `<@${targetUser.id}> hat nicht genug Kekse.`,
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-      const SSP_EMOJI = {
-        schere: ":scissors:",
-        stein: ":rock:",
-        papier: ":page_facing_up:",
-      };
-      const beats = { schere: "papier", stein: "schere", papier: "stein" };
-      const makeChoiceRow = (userId) =>
-        new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId(`ssp_${userId}_schere`)
-            .setLabel("Schere")
-            .setStyle(ButtonStyle.Primary),
-          new ButtonBuilder()
-            .setCustomId(`ssp_${userId}_stein`)
-            .setLabel("Stein")
-            .setStyle(ButtonStyle.Primary),
-          new ButtonBuilder()
-            .setCustomId(`ssp_${userId}_papier`)
-            .setLabel("Papier")
-            .setStyle(ButtonStyle.Primary),
-        );
-      const inviteRow = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId(
-            `ssp_invite_accept_${msg.author.id}_${targetUser.id}_${betAmount}`,
-          )
-          .setLabel("Annehmen")
-          .setStyle(ButtonStyle.Success),
-        new ButtonBuilder()
-          .setCustomId(`ssp_invite_decline_${msg.author.id}`)
-          .setLabel("Ablehnen")
-          .setStyle(ButtonStyle.Danger),
-      );
-      const inviteMsg = await msg.channel.send({
-        content: `<@${targetUser.id}>, du wurdest von <@${msg.author.id}> zu **Schere Stein Papier** um **${betAmount} Kekse** herausgefordert!`,
-        components: [inviteRow],
-      });
-      console.log(
-        `<@${msg.author.id}> hat <@${targetUser.id}> zu Schere Stein Papier um ${betAmount} Kekse herausgefordert.`,
-      );
-      const inviteCollector = inviteMsg.createMessageComponentCollector({
-        filter: (i) => i.user.id === targetUser.id,
-        componentType: ComponentType.Button,
-        time: 30000,
-        max: 1,
-      });
-      inviteCollector.on("collect", async (inviteInt) => {
-        if (inviteInt.customId.startsWith("ssp_invite_decline_")) {
-          console.log(`<@${targetUser.id}> hat abgelehnt.`);
-          return inviteInt.update({
-            content: `<@${targetUser.id}> hat abgelehnt.`,
-            components: [],
-          });
-        }
-        console.log(`<@${targetUser.id}> hat die Herausforderung angenommen.`);
-        await inviteInt.update({
-          content: `Herausforderung angenommen! Beide Spieler wählen jetzt per DM.`,
-          components: [],
-        });
-        const choices = {};
-        const askChoice = async (playerUser) => {
-          try {
-            const dm = await playerUser.send({
-              content: `Wähle für das Spiel gegen <@${playerUser.id === msg.author.id ? targetUser.id : msg.author.id}> (Einsatz: **${betAmount} Kekse**):`,
-              components: [makeChoiceRow(playerUser.id)],
-            });
-            return new Promise((resolve) => {
-              const dmCollector = dm.createMessageComponentCollector({
-                filter: (i) => i.user.id === playerUser.id,
-                componentType: ComponentType.Button,
-                time: 60000,
-                max: 1,
-              });
-              dmCollector.on("collect", async (i) => {
-                const choice = i.customId.split("_")[2];
-                choices[playerUser.id] = choice;
-                console.log(`<@${playerUser.id}> hat gewählt. (${choice})`);
-                await i.update({
-                  content: `Du hast **${SSP_EMOJI[choice]} ${choice}** gewählt. Warte auf deinen Gegner...`,
-                  components: [],
-                });
-                resolve(choice);
-              });
-              dmCollector.on("end", (_, reason) => {
-                if (reason === "time") {
-                  console.log(`Herausforderung abgebrochen.`);
-                  choices[playerUser.id] = choices[playerUser.id] || null;
-                  resolve(null);
-                }
-              });
-            });
-          } catch {
-            choices[playerUser.id] = null;
-            return null;
-          }
-        };
-        await Promise.all([askChoice(msg.author), askChoice(targetUser)]);
-        const c1 = choices[msg.author.id];
-        const c2 = choices[targetUser.id];
-        if (!c1 || !c2) {
-          const whoTimeout = !c1 ? msg.author : targetUser;
-          console.log(
-            `<@${whoTimeout.id}> hat nicht rechtzeitig gewählt. Herausforderung abgebrochen.`,
-          );
-          return inviteMsg.channel.send(
-            `<@${whoTimeout.id}> hat nicht rechtzeitig gewählt. Das Spiel wurde abgebrochen.`,
-          );
-        }
-        const freshChallenger = await getEcoData(msg.author.id);
-        const freshChallenged = await getEcoData(targetUser.id);
-        if (
-          freshChallenger.blocked ||
-          freshChallenged.blocked ||
-          (freshChallenger.balance || 0) < betAmount ||
-          (freshChallenged.balance || 0) < betAmount
-        ) {
-          return inviteMsg.channel.send(
-            "Das Spiel wurde abgebrochen, weil ein Konto gesperrt ist oder nicht genug Kekse hat.",
-          );
-        }
-        let resultText;
-        let winner = null;
-        let loser = null;
-        if (c1 === c2) {
-          resultText = `**Unentschieden!** Beide haben ${c1} gewählt.`;
-          console.log(`Herausforderung beendet. Unentschieden.`);
-        } else if (beats[c1] === c2) {
-          winner = msg.author;
-          loser = targetUser;
-          const paidSsp = await tryTransfer(
-            loser.id,
-            winner.id,
-            betAmount,
-            "Multiplayer SSP",
-          );
-          if (!paidSsp) {
-            return inviteMsg.channel.send(
-              "Das Spiel wurde abgebrochen, weil ein Konto nicht genug Kekse hat.",
-            );
-          }
-          console.log(
-            `<@${winner.id}> hat <@${loser.id}> in Schere Stein Papier um ${betAmount} Kekse besiegt.`,
-          );
-          resultText = `**Gewinner:** <@${winner.id}> ${SSP_EMOJI[c1]} **+${betAmount} Kekse**\n**Verlierer:** <@${loser.id}> ${SSP_EMOJI[c2]} **-${betAmount} Kekse**`;
-        } else {
-          winner = targetUser;
-          loser = msg.author;
-          const paidSsp2 = await tryTransfer(
-            loser.id,
-            winner.id,
-            betAmount,
-            "Multiplayer SSP",
-          );
-          if (!paidSsp2) {
-            return inviteMsg.channel.send(
-              "Das Spiel wurde abgebrochen, weil ein Konto nicht genug Kekse hat.",
-            );
-          }
-          console.log(
-            `<@${winner.id}> hat <@${loser.id}> in Schere Stein Papier um ${betAmount} Kekse besiegt.`,
-          );
-          resultText = `**Gewinner:** <@${winner.id}> ${SSP_EMOJI[c2]} **+${betAmount} Kekse**\n**Verlierer:** <@${loser.id}> ${SSP_EMOJI[c1]} **-${betAmount} Kekse**`;
-        }
-        const resultEmbed = casinoEmbed({
-          title: "Schere Stein Papier",
-          description: `Einsatz: **${betAmount} Kekse**`,
-          headline: `**${SSP_EMOJI[c1]} ${c1}  |  ${SSP_EMOJI[c2]} ${c2}**`,
-          detail: `<@${msg.author.id}> gegen <@${targetUser.id}>`,
-          outcome: winner ? "Gewonnen!" : "Unentschieden",
-          amount: winner
-            ? `<@${winner.id}> erhält +${betAmount} Kekse`
-            : "Einsatz zurück",
-          footer: "Kekse Clan Casino | Multiplayer SSP",
-        });
-        await inviteMsg.channel.send({ embeds: [resultEmbed] });
-      });
-      inviteCollector.on("end", (collected, reason) => {
-        if (reason === "time") {
-          console.log(`Herausforderung abgebrochen.`);
-          inviteMsg
-            .edit({ content: "Die Anfrage ist abgelaufen.", components: [] })
-            .catch(noop);
-        }
-      });
+      return startMultiplayerSsp(createTextDuelContext(msg, args));
     }
     if (command === "!casino") {
       return runTextCasino(msg, args);
@@ -4144,211 +4409,7 @@ if (subCommand === "pay") {
   return;
 }
 if (subCommand === "payall") {
-  const amount = Number(args[2]);
-
-  if (!Number.isSafeInteger(amount) || amount <= 0) {
-    return denyReply(msg, "Nutzung: `!bank payall <Betrag pro Konto>`");
-  }
-
-  if (!hasEcoRole) {
-    return denyReply(msg, ACCOUNT_REQUIRED_TEXT);
-  }
-
-  if (payallBusy.has(msg.author.id)) {
-    return denyReply(msg, "Du hast bereits eine offene Überweisung.");
-  }
-
-  const loadRecipients = async function () {
-    const members = [...msg.guild.members.cache.values()].filter(
-      function (m) {
-        return (
-          !m.user.bot &&
-          m.id !== msg.author.id &&
-          m.roles.cache.has(config.roles.economy)
-        );
-      },
-    );
-
-    const loaded = await Promise.all(
-      members.map(async function (m) {
-        return { id: m.id, data: await getEcoData(m.id) };
-      }),
-    );
-
-    return loaded.filter(function (r) {
-      return r.data && r.data.username && !r.data.blocked;
-    });
-  };
-
-  const senderData = await getEcoData(msg.author.id);
-
-  if (senderData.blocked) {
-    return denyReply(msg, ACCOUNT_BLOCKED_TEXT);
-  }
-
-  const preview = await loadRecipients();
-
-  if (!preview.length) {
-    return denyReply(msg, "Es gibt keine anderen aktiven Konten.");
-  }
-
-  const previewTotal = amount * preview.length;
-
-  if (
-    !Number.isSafeInteger(previewTotal) ||
-    previewTotal > (senderData.balance || 0)
-  ) {
-    return denyReply(
-      msg,
-      `Du hast nicht genug Kekse. Für **${preview.length} Konten** brauchst du **${previewTotal} Kekse**.`,
-    );
-  }
-
-  payallBusy.add(msg.author.id);
-
-  const confirmRow = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId("payall_confirm")
-      .setLabel("Bestätigen")
-      .setStyle(ButtonStyle.Success),
-    new ButtonBuilder()
-      .setCustomId("payall_cancel")
-      .setLabel("Abbrechen")
-      .setStyle(ButtonStyle.Danger),
-  );
-
-  let confirmMsg;
-
-  try {
-    confirmMsg = await msg.reply({
-      content: `Du überweist **${amount} Kekse** an **${preview.length} Konten**. Insgesamt werden **${previewTotal} Kekse** von deinem Konto abgebucht.`,
-      components: [confirmRow],
-    });
-  } catch (error) {
-    payallBusy.delete(msg.author.id);
-    throw error;
-  }
-
-  const collector = confirmMsg.createMessageComponentCollector({
-    filter: function (i) {
-      return i.user.id === msg.author.id;
-    },
-    componentType: ComponentType.Button,
-    time: 30000,
-    max: 1,
-  });
-
-  collector.on("collect", async function (interaction) {
-    if (interaction.customId === "payall_cancel") {
-      return interaction.update({
-        content: "Abgebrochen.",
-        components: [],
-      });
-    }
-
-    await interaction.update({
-      content: "Überweisung läuft...",
-      components: [],
-    });
-
-    try {
-      const sender = await getEcoData(msg.author.id);
-      const recipients = await loadRecipients();
-      const total = amount * recipients.length;
-
-      if (
-        !recipients.length ||
-        sender.blocked ||
-        !Number.isSafeInteger(total) ||
-        total > (sender.balance || 0)
-      ) {
-        return confirmMsg
-          .edit({ content: "Die Überweisung wurde abgebrochen." })
-          .catch(noop);
-      }
-
-      const recipientData = await Promise.all(
-        recipients.map(async function (r) {
-          return {
-            id: r.id,
-            data: await getEcoData(r.id),
-          };
-        }),
-      );
-
-      if (
-        recipientData.some(function (r) {
-          return !r.data || !r.data.username || r.data.blocked;
-        })
-      ) {
-        return confirmMsg
-          .edit({ content: "Die Überweisung wurde abgebrochen." })
-          .catch(noop);
-      }
-
-      await removeBalance(
-        msg.author.id,
-        total,
-        `Payall an ${recipients.length} Konten`,
-      );
-
-      let delivered = 0;
-      try {
-        for (const r of recipientData) {
-          await addBalance(
-            r.id,
-            amount,
-            `Payall von ${sender.username || msg.author.username}`,
-          );
-          delivered++;
-        }
-      } catch (error) {
-        const undelivered = (recipientData.length - delivered) * amount;
-        if (undelivered > 0) {
-          await adjustBalance(
-            msg.author.id,
-            undelivered,
-            "Payall (Rückerstattung)",
-          );
-        }
-        throw error;
-      }
-
-      console.log(
-        `<@${msg.author.id}> hat per !bank payall ${amount} Kekse an ${recipientData.length} Konten überwiesen (${total} Kekse).`,
-      );
-
-      await confirmMsg
-        .edit({
-          content: `<@${msg.author.id}> hat **${amount} Kekse** an **${recipientData.length} Konten** überwiesen.`,
-          allowedMentions: { parse: [] },
-        })
-        .catch(noop);
-    } catch (error) {
-      console.error("[Payall] Überweisungsfehler:", error);
-
-      await confirmMsg
-        .edit({
-          content: "Bei der Überweisung ist ein Fehler aufgetreten. Bitte prüfe die Kontostände.",
-        })
-        .catch(noop);
-    }
-  });
-
-  collector.on("end", function (collected, reason) {
-    payallBusy.delete(msg.author.id);
-
-    if (reason === "time") {
-      confirmMsg
-        .edit({
-          content: "Die Anfrage ist abgelaufen.",
-          components: [],
-        })
-        .catch(noop);
-    }
-  });
-
-  return;
+  return startPayall(createTextPayallContext(msg, args));
 }
       if (subCommand === "get") {
         if (msg.author.id == config.users.sysadmin) {
@@ -7040,11 +7101,10 @@ async function readRecentLogs(count) {
   }
   return entries.slice(-count);
 }
-async function readRecentMessages(msg, count) {
-  const fetched = await msg.channel.messages.fetch({
-    limit: count,
-    before: msg.id,
-  });
+async function readRecentMessages(channel, count, beforeId) {
+  const query = { limit: count };
+  if (beforeId) query.before = beforeId;
+  const fetched = await channel.messages.fetch(query);
   return [...fetched.values()].reverse();
 }
 function describeMessage(message) {
@@ -7296,79 +7356,100 @@ export function initBackups(client) {
     });
   });
 }
+async function startBugReport(ctx) {
+  const description = clipText(String(ctx.description || "").trim(), 1000);
+  const now = Date.now();
+  const last = bugReportCooldown.get(ctx.userId) || 0;
+  if (now - last < BUG_REPORT_COOLDOWN_MS) {
+    const wait = Math.ceil((BUG_REPORT_COOLDOWN_MS - (now - last)) / 1000);
+    return ctx.say(`Du hast in den letzten Minuten, bereits einen Bug gemeldet. (Cooldown: ${wait}s)`);
+  }
+  bugReportCooldown.set(ctx.userId, now);
+  let messageField;
+  try {
+    const messages = await readRecentMessages(ctx.channel, 10, ctx.beforeId);
+    messageField =
+      "```" + fitLines(messages.map(describeMessage), 980) + "```";
+  } catch (error) {
+    messageField = "Nachrichten konnten nicht geladen werden.";
+  }
+  const logs = await readRecentLogs(10);
+  const logLines = logs.map(function (entry) {
+    return `[${timeLabel(entry.t, true)}] ${singleLine(entry.m)}`;
+  });
+  const hasAccount = ctx.member.roles.cache.has(config.roles.economy);
+  const embed = new EmbedBuilder()
+    .setColor("#f04747")
+    .setTitle("Bug Report")
+    .setDescription(
+      `**Anzeigename:** ${ctx.member.displayName}\n` +
+      `**Username:** ${ctx.username}\n` +
+      `**User-ID:** \`${ctx.userId}\`\n` +
+      `**Account:** ${hasAccount ? "Ja" : "Nein"}\n` +
+      `**Kanal:** ${ctx.channel} (\`${ctx.channel.id}\`)\n` +
+      `**Zeit:** <t:${Math.floor(ctx.createdTimestamp / 1000)}:F>`,
+    )
+    .addFields(
+      {
+        name: "Beschreibung",
+        value: description || "Keine Beschreibung angegeben.",
+      },
+      { name: "Letzte 10 Nachrichten", value: messageField },
+      {
+        name: "Letzte 10 Logeinträge",
+        value: "```" + fitLines(logLines, 980) + "```",
+      },
+    )
+    .setFooter({ text: "Kekse Bot | Bug Report" })
+    .setTimestamp();
+  const admin = await client.users
+    .fetch(config.users.sysadmin)
+    .catch(returnNull);
+  const sent = admin
+    ? await admin
+      .send({ embeds: [embed] })
+      .then(returnTrue, returnFalse)
+    : false;
+  if (!sent) {
+    bugReportCooldown.delete(ctx.userId);
+    return ctx.say("Der Bugreport konnte nicht zugestellt werden. Bitte erstelle ein Ticket um den Bug zu melden.");
+  }
+  console.log(`<@${ctx.userId}> hat einen Bugreport gesendet.`);
+  return ctx.say("Danke! Dein Bugreport wurde an die Systemadministration gesendet.");
+
+}
 export function initBugReport(client) {
   client.on("messageCreate", async function (msg) {
     if (msg.author.bot || !msg.guild || !msg.member) return;
     const match = msg.content.match(/^!bugreport(?:\s+([\s\S]*))?$/i);
     if (!match) return;
-    const description = clipText((match[1] || "").trim(), 1000);
-    const now = Date.now();
-    const last = bugReportCooldown.get(msg.author.id) || 0;
-    if (now - last < BUG_REPORT_COOLDOWN_MS) {
-      const wait = Math.ceil((BUG_REPORT_COOLDOWN_MS - (now - last)) / 1000);
-      return denyReply(
-        msg,
-        `Du hast in den letzten Minuten, bereits einen Bug gemeldet. (Cooldown: ${wait}s)`,
-      );
-    }
-    bugReportCooldown.set(msg.author.id, now);
-    let messageField;
-    try {
-      const messages = await readRecentMessages(msg, 10);
-      messageField =
-        "```" + fitLines(messages.map(describeMessage), 980) + "```";
-    } catch (error) {
-      messageField = "Nachrichten konnten nicht geladen werden.";
-    }
-    const logs = await readRecentLogs(10);
-    const logLines = logs.map(function (entry) {
-      return `[${timeLabel(entry.t, true)}] ${singleLine(entry.m)}`;
+    return startBugReport({
+      userId: msg.author.id,
+      username: msg.author.username,
+      member: msg.member,
+      channel: msg.channel,
+      beforeId: msg.id,
+      createdTimestamp: msg.createdTimestamp,
+      description: match[1],
+      say: function (text) {
+        return denyReply(msg, text);
+      },
     });
-    const hasAccount = msg.member.roles.cache.has(config.roles.economy);
-    const embed = new EmbedBuilder()
-      .setColor("#f04747")
-      .setTitle("Bug Report")
-      .setDescription(
-        `**Anzeigename:** ${msg.member.displayName}\n` +
-        `**Username:** ${msg.author.username}\n` +
-        `**User-ID:** \`${msg.author.id}\`\n` +
-        `**Account:** ${hasAccount ? "Ja" : "Nein"}\n` +
-        `**Kanal:** ${msg.channel} (\`${msg.channel.id}\`)\n` +
-        `**Zeit:** <t:${Math.floor(msg.createdTimestamp / 1000)}:F>`,
-      )
-      .addFields(
-        {
-          name: "Beschreibung",
-          value: description || "Keine Beschreibung angegeben.",
-        },
-        { name: "Letzte 10 Nachrichten", value: messageField },
-        {
-          name: "Letzte 10 Logeinträge",
-          value: "```" + fitLines(logLines, 980) + "```",
-        },
-      )
-      .setFooter({ text: "Kekse Bot | Bug Report" })
-      .setTimestamp();
-    const admin = await client.users
-      .fetch(config.users.sysadmin)
-      .catch(returnNull);
-    const sent = admin
-      ? await admin
-        .send({ embeds: [embed] })
-        .then(returnTrue, returnFalse)
-      : false;
-    if (!sent) {
-      bugReportCooldown.delete(msg.author.id);
-      return denyReply(
-        msg,
-        "Der Bugreport konnte nicht zugestellt werden. Bitte erstelle ein Ticket um den Bug zu melden.",
-      );
-    }
-    console.log(`<@${msg.author.id}> hat einen Bugreport gesendet.`);
-    return denyReply(
-      msg,
-      "Danke! Dein Bugreport wurde an die Systemadministration gesendet.",
-    );
+  });
+}
+async function runSlashBugReport(interaction) {
+  await interaction.deferReply({ flags: [MessageFlags.Ephemeral] });
+  return startBugReport({
+    userId: interaction.user.id,
+    username: interaction.user.username,
+    member: interaction.member,
+    channel: interaction.channel,
+    beforeId: null,
+    createdTimestamp: interaction.createdTimestamp,
+    description: interaction.options.getString("beschreibung"),
+    say: function (text) {
+      return interaction.editReply({ content: text });
+    },
   });
 }
 let refundQueue = Promise.resolve();
@@ -12676,6 +12757,18 @@ const commands = [
     )
     .addSubcommand((sub) =>
       sub
+        .setName("payall")
+        .setDescription("Überweist Kekse an alle Konten")
+        .addIntegerOption((opt) =>
+          opt
+            .setName("betrag")
+            .setDescription("Betrag pro Konto")
+            .setMinValue(1)
+            .setRequired(true),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
         .setName("pay")
         .setDescription("Überweist Kekse an einen anderen Spieler")
         .addUserOption((opt) =>
@@ -12929,6 +13022,65 @@ const commands = [
     .setContexts(0)
     .setIntegrationTypes(0),
   new SlashCommandBuilder()
+    .setName("trade")
+    .setDescription("Tausche Items und Kekse mit einem anderen Spieler")
+    .addUserOption((opt) =>
+      opt
+        .setName("nutzer")
+        .setDescription("Der Spieler, mit dem du handeln möchtest")
+        .setRequired(true),
+    )
+    .setContexts(0)
+    .setIntegrationTypes(0),
+  new SlashCommandBuilder()
+    .setName("ssp")
+    .setDescription("Fordere einen Spieler zu Schere Stein Papier heraus")
+    .addUserOption((opt) =>
+      opt
+        .setName("gegner")
+        .setDescription("Dein Gegner")
+        .setRequired(true),
+    )
+    .addIntegerOption((opt) =>
+      opt
+        .setName("einsatz")
+        .setDescription("Einsatz in Keksen")
+        .setMinValue(1)
+        .setRequired(true),
+    )
+    .setContexts(0)
+    .setIntegrationTypes(0),
+  new SlashCommandBuilder()
+    .setName("mcoinflip")
+    .setDescription("Fordere einen Spieler zu einem Coinflip heraus")
+    .addUserOption((opt) =>
+      opt
+        .setName("gegner")
+        .setDescription("Dein Gegner")
+        .setRequired(true),
+    )
+    .addIntegerOption((opt) =>
+      opt
+        .setName("einsatz")
+        .setDescription("Einsatz in Keksen")
+        .setMinValue(1)
+        .setRequired(true),
+    )
+    .setContexts(0)
+    .setIntegrationTypes(0),
+  new SlashCommandBuilder()
+    .setName("bugreport")
+    .setDescription("Melde einen Fehler an einen Systemadministrator")
+    .addStringOption((opt) =>
+      opt
+        .setName("beschreibung")
+        .setDescription("Beschreibe den Fehler")
+        .setMaxLength(1000)
+        .setRequired(false),
+    )
+    .setContexts(0)
+    .setIntegrationTypes(0),
+  new SlashCommandBuilder()
     .setName("dashboard-verify")
     .setDescription("Bestätigt eine Dashboard-Anmeldung")
     .addStringOption((opt) =>
@@ -13061,6 +13213,14 @@ async function handleSlashCommand(interaction) {
     if (!result.ok) payload.flags = [MessageFlags.Ephemeral];
     return interaction.reply(payload);
   }
+  if (commandName === "trade") return runSlashTrade(interaction);
+  if (commandName === "ssp") {
+    return startMultiplayerSsp(createSlashDuelContext(interaction));
+  }
+  if (commandName === "mcoinflip") {
+    return startMultiplayerCoinflip(createSlashDuelContext(interaction));
+  }
+  if (commandName === "bugreport") return runSlashBugReport(interaction);
   if (commandName === "daily") {
     const result = await claimDaily(member);
     console.log(`Reply ${user.username}: ${result.text}`);
@@ -13399,6 +13559,10 @@ async function handleSlashCommand(interaction) {
   if (commandName === "bank") {
     const subCommand = options.getSubcommand();
     const hasEcoRole = member.roles.cache.has(config.roles.economy);
+    if (subCommand === "payall") {
+      await interaction.deferReply();
+      return startPayall(createSlashPayallContext(interaction));
+    }
     if (subCommand === "create") {
       if (hasEcoRole) {
         return replyEphemeral(interaction, "Du besitzt bereits ein registriertes Bankkonto.");
