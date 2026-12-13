@@ -199,7 +199,7 @@ async function runJackpotDraw(channel) {
     detail: `<@${winner.userId}> gewinnt ${totalPool} Kekse mit ${chance}% Gewinnchance.`,
     outcome: "Gewonnen!",
     amount: `+${totalPool - winner.betAmount} Kekse`,
-    footer: "Kekse Clan Casino | Jackpot",
+    footer: "Kekse Bot | Casino",
   }).addFields({
     name: "Teilnehmer",
     value: clipText(
@@ -1034,7 +1034,7 @@ function buildHighscoreEmbed() {
       `Der Highscore liegt bei **${record}**.${holder}\n\nAktueller Stand: **${current}**`,
     )
     .setColor(EMBED_COLOR)
-    .setFooter({ text: "Kekse Clan" });
+    .setFooter({ text: "Kekse Bot" });
 }
 function buildStreakEmbed(member, data) {
   const status = getDailyStatus(data);
@@ -1068,7 +1068,7 @@ function buildStreakEmbed(member, data) {
       },
       { name: "Rolle", value: roleText },
     )
-    .setFooter({ text: "Kekse Clan" });
+    .setFooter({ text: "Kekse Bot" });
 }
 export async function initEconomyGetKekse(client) {
   try {
@@ -1619,7 +1619,7 @@ function buildTradeEmbed(session, text) {
         inline: true,
       },
     )
-    .setFooter({ text: "Kekse Clan | Trade" });
+    .setFooter({ text: "Kekse Bot | Trade System" });
 }
 function buildTradeRows() {
   return [
@@ -2360,7 +2360,7 @@ async function startMultiplayerCoinflip(ctx) {
       detail: `<@${winner.id}> gewinnt gegen <@${loser.id}>.`,
       outcome: "Gewonnen!",
       amount: `+${betAmount} Kekse`,
-      footer: "Kekse Clan Casino | Multiplayer Coinflip",
+      footer: "Kekse Bot | Casino",
     });
     await interaction.update({
       content: "",
@@ -2571,7 +2571,7 @@ async function startMultiplayerSsp(ctx) {
       amount: winner
         ? `<@${winner.id}> erhält +${betAmount} Kekse`
         : "Einsatz zurück",
-      footer: "Kekse Clan Casino | Multiplayer SSP",
+      footer: "Kekse Bot | Casino",
     });
     await inviteMsg.channel.send({ embeds: [resultEmbed] });
   });
@@ -4422,7 +4422,7 @@ async function buildLeaderboardEmbed() {
         })
         .join("\n") || "Keine Daten",
     )
-    .setFooter({ text: "Kekse Clan" })
+    .setFooter({ text: "Kekse Bot" })
     .setTimestamp();
 }
 function buildTopEmbed() {
@@ -4441,7 +4441,7 @@ function buildTopEmbed() {
         .join("\n") || "Keine Daten",
     )
     .setColor(EMBED_COLOR)
-    .setFooter({ text: "Kekse Clan" });
+    .setFooter({ text: "Kekse Bot" });
 }
 function buildBankHelpEmbed(slash) {
   const prefix = slash ? "/bank" : "!bank";
@@ -5424,7 +5424,7 @@ export async function advent2026(client) {
     };
     const first = rewards.slice(0, 12).map((r, i) => formatReward(i)).join("\n");
     const second = rewards.slice(12, 24).map((r, i) => formatReward(i + 12)).join("\n");
-    const embed = new EmbedBuilder().setColor(EMBED_COLOR).setTitle("🎄 Adventskalender 2026").setDescription(`**Heute:** ${getDate()}`).addFields({ name: "Türchen:", value: first, inline: true }, { name: "\u200B", value: second, inline: true }).setFooter({ text: "Kekse Clan | Weihnachten 2026" });
+    const embed = new EmbedBuilder().setColor(EMBED_COLOR).setTitle("🎄 Adventskalender 2026").setDescription(`**Heute:** ${getDate()}`).addFields({ name: "Türchen:", value: first, inline: true }, { name: "\u200B", value: second, inline: true }).setFooter({ text: "Kekse Bot | Weihnachten 2026" });
     const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("advent2026_claim").setLabel(day >= 1 && day <= 24 ? `Türchen ${day} öffnen` : "Adventskalender öffnen").setStyle(ButtonStyle.Success));
     return { embeds: [embed], components: [row] };
   };
@@ -6150,7 +6150,7 @@ async function buildWarnsEmbed(user) {
         })
         .join("\n"),
     )
-    .setFooter({ text: "Kekse Clan" });
+    .setFooter({ text: "Kekse Bot" });
 }
 function moderationErrorText(error) {
   if (error.userMessage) return error.userMessage;
