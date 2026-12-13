@@ -2858,6 +2858,356 @@ function createSlashPayallContext(interaction) {
     },
   };
 }
+async function runBankAdmin(ctx) {
+  const targetUser = ctx.targetUser;
+  let targetId = ctx.userId;
+  if (ctx.sub === "see") {
+    if (!targetUser) return ctx.say("user is missing");
+    const data = await getEcoData(targetUser.id);
+    const dmEmbed = new EmbedBuilder()
+      .setTitle(`Konto-Details von ${targetUser.username}`)
+      .setColor(EMBED_COLOR)
+      .addFields(
+        { name: "User ID", value: data.userId || targetUser.id },
+        { name: "Discord Name", value: data.username || "Kein Name" },
+        {
+          name: "Minecraft Name",
+          value: data.mcUsername || "Nicht registriert",
+        },
+        { name: "Kontostand", value: `${data.balance || 0} Kekse` },
+        { name: "Gesperrt?", value: data.blocked ? "Ja" : "Nein" },
+      );
+    console.log(`Reply ${ctx.username}: [bank see]`);
+    await ctx.user.send({ embeds: [dmEmbed] }).catch(noop);
+    return ctx.done("Die Konto-Details wurden dir per DM zugestellt.");
+  }
+  const amount = ctx.amount;
+  if (targetUser) targetId = targetUser.id;
+  if (isNaN(amount) || amount <= 0) {
+    console.log(`Reply ${ctx.username}: incorrect amount`);
+    return ctx.say("incorrect amount");
+  }
+  const targetData = await getEcoData(targetId);
+  let currentBalance = targetData.balance || 0;
+  if (ctx.sub === "add") {
+    currentBalance += amount;
+    console.log(`<@${targetId}> erhält ${amount} Kekse.`);
+  } else {
+    currentBalance = Math.max(0, currentBalance - amount);
+    console.log(`<@${targetId}> verliert ${amount} Kekse`);
+  }
+  targetData.balance = currentBalance;
+  await setEcoData(targetId, targetData);
+  const logEmbed = new EmbedBuilder()
+    .setTitle("Konto-Aktualisierung")
+    .setDescription(`Konto von <@${targetId}> wurde aktualisiert.`)
+    .addFields(
+      {
+        name: "Aktion",
+        value: ctx.sub === "add" ? `+${amount} Kekse` : `-${amount} Kekse`,
+      },
+      { name: "Neuer Kontostand", value: `${currentBalance} Kekse` },
+    )
+    .setColor(EMBED_COLOR);
+  await ctx.user.send({ embeds: [logEmbed] }).catch(noop);
+  console.log(`Reply ${ctx.username}: [Konto-Aktualisierung]`);
+  return ctx.done("Das Konto wurde aktualisiert. Die Details wurden dir per DM zugestellt.");
+}
+function createTextBankAdminContext(msg, args, sub) {
+  const targetUser = msg.mentions.users.first();
+  return {
+    sub,
+    userId: msg.author.id,
+    username: msg.author.username,
+    user: msg.author,
+    targetUser,
+    amount: targetUser ? parseInt(args[3]) : parseInt(args[2]),
+    say: function (text) {
+      return denyReply(msg, text);
+    },
+    done: function () {
+      return msg.delete().catch(noop);
+    },
+  };
+}
+function createSlashBankAdminContext(interaction, sub) {
+  return {
+    sub,
+    userId: interaction.user.id,
+    username: interaction.user.username,
+    user: interaction.user,
+    targetUser: interaction.options.getUser("nutzer"),
+    amount: Number(interaction.options.getInteger("betrag")),
+    say: function (text) {
+      return replyEphemeral(interaction, text);
+    },
+    done: function (text) {
+      return replyEphemeral(interaction, text);
+    },
+  };
+}
+async function startRefund(ctx) {
+  if (!ctx.member.roles.cache.has(config.roles.team)) {
+    return ctx.say("Du hast keine Berechtigung diesen Befehl zu nutzen.");
+  }
+  const userId = parseDiscordId(ctx.targetArg);
+  const amount = ctx.amount;
+  const description = clipText(String(ctx.description || "").trim(), 500);
+  if (!userId || isNaN(amount) || amount <= 0) {
+    return ctx.say("Nutzung: `!refund @User <Anzahl> <Beschreibung>`");
+  }
+  if (!ctx.member.roles.cache.has(config.roles.economy)) {
+    return ctx.say(ACCOUNT_REQUIRED_TEXT);
+  }
+  const target = await client.users.fetch(userId).catch(returnNull);
+  if (!target) return ctx.say("User nicht gefunden.");
+  const [logs, messages, bank] = await Promise.all([
+    collectRefundLogs(userId, target.username),
+    collectUserMessages(ctx.guild, userId, 10),
+    collectBankLogs(userId, 10),
+  ]);
+  const id = await updateRefunds((data) => {
+    data.lastId += 1;
+    const newId = String(data.lastId);
+    data.items[newId] = {
+      id: newId,
+      amount,
+      description: description || null,
+      modId: ctx.userId,
+      modName: ctx.username,
+      userId,
+      userName: target.username,
+      createdAt: Date.now(),
+      logs: logs.own,
+      errors: logs.errors,
+      bank,
+      messages,
+    };
+    return newId;
+  });
+  await withUserLock(ctx.userId, async () => {
+    await adjustBalance(ctx.userId, amount, `Refund-Guthaben #${id}`);
+  });
+  console.log(
+    `<@${ctx.userId}> hat Refund-Request #${id} über ${amount} Kekse für <@${userId}> erstellt.`,
+  );
+  return ctx.say(`Refund-Request **#${id}** erstellt. **${formatNumber(amount)} Kekse** wurden deinem Konto gutgeschrieben.`);
+}
+async function runSlashRefund(interaction) {
+  const target = interaction.options.getUser("nutzer");
+  return startRefund({
+    userId: interaction.user.id,
+    username: interaction.user.username,
+    member: interaction.member,
+    guild: interaction.guild,
+    targetArg: target.id,
+    amount: interaction.options.getInteger("anzahl"),
+    description: interaction.options.getString("beschreibung"),
+    say: function (text) {
+      return replyEphemeral(interaction, text);
+    },
+  });
+}
+async function startRefundList(ctx) {
+  if (!ctx.member.roles.cache.has(config.roles.admin)) {
+    return ctx.say("Du hast keine Berechtigung diesen Befehl zu nutzen.");
+  }
+  const items = Object.values(await readRefunds())
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, 25);
+  if (!items.length) {
+    const empty = await ctx.send("Es gibt keine offenen Refund-Requests.");
+    return setTimeout(() => {
+      empty.delete().catch(noop);
+      ctx.cleanup();
+    }, 10000);
+  }
+  const embed = new EmbedBuilder()
+    .setColor(EMBED_COLOR)
+    .setTitle("Offene Refund-Requests")
+    .setDescription(
+      clipText(
+        items
+          .map(
+            (r) =>
+              `**#${r.id}** | <@${r.modId}> → <@${r.userId}> | ${formatNumber(r.amount)} Kekse | <t:${Math.floor(r.createdAt / 1000)}:R>`,
+          )
+          .join("\n"),
+        4000,
+      ),
+    )
+    .setFooter({
+      text: "Kekse Bot",
+    });
+  const select = new StringSelectMenuBuilder()
+    .setCustomId("refunds_select")
+    .setPlaceholder("Request auswählen")
+    .addOptions(
+      items.map((r) => ({
+        label: clipText(
+          `#${r.id} | ${r.userName} | ${formatNumber(r.amount)} Kekse`,
+          100,
+        ),
+        description: clipText(
+          `Mod: ${r.modName}${r.description ? " | " + r.description : ""}`,
+          100,
+        ),
+        value: r.id,
+      })),
+    );
+  const listMsg = await ctx.send({
+    embeds: [embed],
+    components: [
+      new ActionRowBuilder().addComponents(select),
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId("refunds_cancel")
+          .setLabel("Abbrechen")
+          .setStyle(ButtonStyle.Danger),
+      ),
+    ],
+  });
+  const collector = listMsg.createMessageComponentCollector({
+    filter: (i) => i.user.id === ctx.userId,
+    idle: 60000,
+  });
+  collector.on("collect", async (interaction) => {
+    if (interaction.customId === "refunds_cancel") {
+      await interaction.deferUpdate().catch(noop);
+      return collector.stop("cancel");
+    }
+    const id = interaction.values[0];
+    const request = (await readRefunds())[id];
+    if (!request) {
+      return replyEphemeral(interaction, "Diese Request existiert nicht mehr.");
+    }
+    const sent = await sendRefundDm(interaction.user, request);
+    if (!sent) {
+      return replyEphemeral(interaction, "Die DM konnte nicht zugestellt werden. Erlaube Direktnachrichten und versuche es erneut.");
+    }
+    await interaction.deferUpdate().catch(noop);
+    console.log(
+      `<@${interaction.user.id}> hat Refund-Request #${id} angefordert.`,
+    );
+    collector.stop("selected");
+  });
+  collector.on("end", () => {
+    listMsg.delete().catch(noop);
+    ctx.cleanup();
+  });
+}
+async function runSlashRefundList(interaction) {
+  return startRefundList({
+    userId: interaction.user.id,
+    member: interaction.member,
+    say: function (text) {
+      return replyEphemeral(interaction, text);
+    },
+    send: async function (payload) {
+      await interaction.reply(payload);
+      return interaction.fetchReply();
+    },
+    cleanup: function () {
+      return interaction.deleteReply().catch(noop);
+    },
+  });
+}
+async function startBackups(ctx) {
+  const sub = ctx.sub;
+  if (!sub) {
+    const backups = listBackups();
+    console.log(`<@${ctx.userId}> hat !backups genutzt.`);
+    console.log(`Reply ${ctx.username}: [backups]`);
+    if (!backups.length) return ctx.send("Es sind keine Backups vorhanden.");
+    const embed = new EmbedBuilder()
+      .setColor(EMBED_COLOR)
+      .setTitle("Backups")
+      .setDescription(
+        backups
+          .map(
+            (b) =>
+              `**${b.id}** | \`${b.file}\` | ${(b.size / 1048576).toFixed(2)} MB | <t:${Math.floor(b.mtime / 1000)}:f>`,
+          )
+          .join("\n"),
+      )
+      .setFooter({ text: "Laden mit !backups load <id>" });
+    return ctx.send({ embeds: [embed] });
+  }
+  if (sub !== "load") return;
+  const id = ctx.id;
+  if (!Number.isInteger(id))
+    return ctx.say("Nutzung: `!backups load <id>`");
+  if (restoreBusy)
+    return ctx.say("Es läuft bereits eine Wiederherstellung.");
+  const backup = listBackups().find((b) => b.id === id);
+  if (!backup)
+    return ctx.say(`Backup ${id} existiert nicht. Nutze \`!backups\`.`);
+  for (const [oldToken, old] of pendingRestores) {
+    if (old.userId === ctx.userId) pendingRestores.delete(oldToken);
+  }
+  const token = crypto.randomBytes(8).toString("hex");
+  pendingRestores.set(token, {
+    file: backup.file,
+    userId: ctx.userId,
+    stage: "confirm",
+    expiresAt: Date.now() + RESTORE_CONFIRM_MS,
+  });
+  const embed = new EmbedBuilder()
+    .setColor(EMBED_COLOR)
+    .setTitle("Backup laden")
+    .setDescription(
+      `Datei: \`${backup.file}\`\nErstellt: <t:${Math.floor(backup.mtime / 1000)}:f>\n\nDer aktuelle Datenbankstand wird durch dieses Backup ersetzt. Der Bot wird dafür kurz gestoppt und startet danach neu. Der aktuelle Stand wird vorher automatisch gesichert.\n\n**Bist du sicher?**`,
+    )
+    .setFooter({ text: "Kekse Bot | Backup System" });
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`backup_yes_${token}`)
+      .setLabel("Ja, laden")
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId(`backup_no_${token}`)
+      .setLabel("Abbrechen")
+      .setStyle(ButtonStyle.Secondary),
+  );
+  console.log(
+    `<@${ctx.userId}> hat das Laden von ${backup.file} angefragt.`,
+  );
+  console.log(`Reply ${ctx.username}: [backup load]`);
+  const confirmMsg = await ctx.send({ embeds: [embed], components: [row] });
+  setTimeout(() => {
+    const pending = pendingRestores.get(token);
+    if (!pending || pending.stage !== "confirm") return;
+    pendingRestores.delete(token);
+    console.log(`Die Anfrage zum Laden von ${backup.file} ist abgelaufen.`);
+    confirmMsg
+      .edit({
+        content: "Die Anfrage ist abgelaufen.",
+        embeds: [],
+        components: [],
+      })
+      .catch(noop);
+  }, RESTORE_CONFIRM_MS);
+}
+async function runSlashBackups(interaction) {
+  if (interaction.user.id !== config.users.sysadmin) {
+    console.log(`<@${interaction.user.id}> hat /backups ohne Berechtigung genutzt.`);
+    return replyEphemeral(interaction, "Du bist nicht berechtigt, diesen Befehl zu nutzen.");
+  }
+  const sub = interaction.options.getSubcommand();
+  return startBackups({
+    sub: sub === "laden" ? "load" : undefined,
+    id: interaction.options.getInteger("id"),
+    userId: interaction.user.id,
+    username: interaction.user.username,
+    say: function (text) {
+      return replyEphemeral(interaction, text);
+    },
+    send: async function (payload) {
+      await interaction.reply(payload);
+      return interaction.fetchReply();
+    },
+  });
+}
 const payallBusy = new Set();
 const userLocks = new Map();
 function withUserLock(userId, task) {
@@ -4197,68 +4547,7 @@ export async function initEconomySystem(client) {
           subCommand === "remove" ||
           subCommand === "see")
       ) {
-        const targetUser = msg.mentions.users.first();
-        let amount = 0;
-        let targetId = msg.author.id;
-        if (subCommand === "see") {
-          if (!targetUser) return denyReply(msg, "user is missing");
-          const data = await getEcoData(targetUser.id);
-          const dmEmbed = new EmbedBuilder()
-            .setTitle(`Konto-Details von ${targetUser.username}`)
-            .setColor(EMBED_COLOR)
-            .addFields(
-              { name: "User ID", value: data.userId || targetUser.id },
-              { name: "Discord Name", value: data.username || "Kein Name" },
-              {
-                name: "Minecraft Name",
-                value: data.mcUsername || "Nicht registriert",
-              },
-              { name: "Kontostand", value: `${data.balance || 0} Kekse` },
-              { name: "Gesperrt?", value: data.blocked ? "Ja" : "Nein" },
-            );
-          console.log(`Reply ${msg.author.username}: [bank see]`);
-          await msg.author.send({ embeds: [dmEmbed] }).catch(noop);
-          return msg.delete().catch(noop);
-        }
-        if (targetUser) {
-          targetId = targetUser.id;
-          amount = parseInt(args[3]);
-        } else {
-          amount = parseInt(args[2]);
-        }
-        if (isNaN(amount) || amount <= 0) {
-          console.log(`Reply ${msg.author.username}: incorrect amount`);
-          return msg.reply({
-            content: "incorrect amount",
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        const targetData = await getEcoData(targetId);
-        let currentBalance = targetData.balance || 0;
-        if (subCommand === "add") {
-          currentBalance += amount;
-          console.log(`<@${targetId}> erhält ${amount} Kekse.`);
-        } else {
-          currentBalance = Math.max(0, currentBalance - amount);
-          console.log(`<@${targetId}> verliert ${amount} Kekse`);
-        }
-        targetData.balance = currentBalance;
-        await setEcoData(targetId, targetData);
-        const logEmbed = new EmbedBuilder()
-          .setTitle("Konto-Aktualisierung")
-          .setDescription(`Konto von <@${targetId}> wurde aktualisiert.`)
-          .addFields(
-            {
-              name: "Aktion",
-              value:
-                subCommand === "add" ? `+${amount} Kekse` : `-${amount} Kekse`,
-            },
-            { name: "Neuer Kontostand", value: `${currentBalance} Kekse` },
-          )
-          .setColor(EMBED_COLOR);
-        await msg.author.send({ embeds: [logEmbed] }).catch(noop);
-        console.log(`Reply ${msg.author.username}: [Konto-Aktualisierung]`);
-        return msg.delete().catch(noop);
+        return runBankAdmin(createTextBankAdminContext(msg, args, subCommand));
       }
       if (subCommand === "create") {
         if (hasEcoRole) {
@@ -4780,54 +5069,91 @@ async function fuehreGehaltszahlungAus(now) {
     console.error(error);
   }
 }
+async function startSystemCommand(ctx) {
+  const sub = ctx.sub;
+  if (!sub || !["restart", "update", "stop"].includes(sub)) {
+    return ctx.say("System-Befehle: `restart`, `update`, `stop`");
+  }
+  try {
+    await ctx.cleanup();
+    if (sub === "restart") {
+      const statusMsg = await ctx.send("Bot wird neu gestartet...");
+      await statusMsg.edit("Bot wurde neu gestartet.");
+      setTimeout(function () {
+        statusMsg.delete().catch(noop);
+      }, 3000);
+      const { stdout } = await execPromise("pm2 restart Kekse-Bot");
+      console.log(stdout);
+    } else if (sub === "update") {
+      const statusMsg = await ctx.send("Update wird durchgeführt...");
+      const { stdout: gitOut } = await execPromise("git pull");
+      console.log(gitOut);
+      await statusMsg.edit("Update wurde durchgeführt.");
+      setTimeout(function () {
+        statusMsg.delete().catch(noop);
+      }, 3000);
+      const { stdout: pm2Out } = await execPromise(
+        "pm2 restart Kekse-Bot && pm2 status",
+      );
+      console.log(pm2Out);
+    } else if (sub === "stop") {
+      const statusMsg = await ctx.send("Bot wird gestoppt...");
+      await statusMsg.edit("Bot wurde gestoppt.");
+      setTimeout(function () {
+        statusMsg.delete().catch(noop);
+      }, 3000);
+      const { stdout } = await execPromise("pm2 stop Kekse-Bot");
+      console.log(stdout);
+    }
+  } catch (error) {
+    console.error(error);
+    const errorMsg = await ctx.send("Fehler bei der Ausführung.");
+    setTimeout(function () {
+      errorMsg.delete().catch(noop);
+    }, 3000);
+  }
+}
+async function runSlashSystem(interaction) {
+  if (interaction.user.id !== config.users.sysadmin) {
+    return replyEphemeral(interaction, "Du bist nicht berechtigt System Befehle zu nutzen.");
+  }
+  return startSystemCommand({
+    sub: interaction.options.getString("aktion"),
+    say: function (text) {
+      return replyEphemeral(interaction, text);
+    },
+    cleanup: function () {
+      return Promise.resolve();
+    },
+    send: async function (content) {
+      if (interaction.replied || interaction.deferred) {
+        return interaction.followUp({ content });
+      }
+      await interaction.reply({ content });
+      return interaction.fetchReply();
+    },
+  });
+}
 async function handleSystemCommand(client) {
-  client.on("messageCreate", async (message) => {
+  client.on("messageCreate", async function (message) {
     if (message.author.bot) return;
     const args = message.content.trim().split(/ +/);
     if (args[0] !== "!system") return;
     if (message.author.id !== config.users.sysadmin) {
-      return message.reply(
-        "Du bist nicht berechtigt System Befehle zu nutzen.",
-      );
+      return message.reply("Du bist nicht berechtigt System Befehle zu nutzen.");
     }
-    const subCommand = args[1]?.toLowerCase();
-    if (!subCommand || !["restart", "update", "stop"].includes(subCommand)) {
-      return message.reply("System-Befehle: `restart`, `update`, `stop`");
-    }
-    try {
-      await message.delete().catch(noop);
-      if (subCommand === "restart") {
-        const statusMsg = await message.channel.send(
-          "Bot wird neu gestartet...",
-        );
-        await statusMsg.edit("Bot wurde neu gestartet.");
-        setTimeout(() => statusMsg.delete().catch(noop), 3000);
-        const { stdout } = await execPromise("pm2 restart Kekse-Bot");
-        console.log(stdout);
-      } else if (subCommand === "update") {
-        const statusMsg = await message.channel.send(
-          "Update wird durchgeführt...",
-        );
-        const { stdout: gitOut } = await execPromise("git pull");
-        console.log(gitOut);
-        await statusMsg.edit("Update wurde durchgeführt.");
-        setTimeout(() => statusMsg.delete().catch(noop), 3000);
-        const { stdout: pm2Out } = await execPromise(
-          "pm2 restart Kekse-Bot && pm2 status",
-        );
-        console.log(pm2Out);
-      } else if (subCommand === "stop") {
-        const statusMsg = await message.channel.send("Bot wird gestoppt...");
-        await statusMsg.edit("Bot wurde gestoppt.");
-        setTimeout(() => statusMsg.delete().catch(noop), 3000);
-        const { stdout } = await execPromise("pm2 stop Kekse-Bot");
-        console.log(stdout);
-      }
-    } catch (error) {
-      console.error(error);
-      const errorMsg = await message.channel.send("Fehler bei der Ausführung.");
-      setTimeout(() => errorMsg.delete().catch(noop), 3000);
-    }
+    return startSystemCommand({
+      sub: args[1]?.toLowerCase(),
+      say: function (text) {
+        return message.reply(text);
+      },
+      cleanup: function () {
+        return message.delete().catch(noop);
+      },
+      send: function (content) {
+        return message.channel.send(content);
+      },
+    });
   });
 }
 export function initAdminFun(client) {
@@ -7205,83 +7531,18 @@ export function initBackups(client) {
       );
       return;
     }
-    const sub = args[1]?.toLowerCase();
-    if (!sub) {
-      const backups = listBackups();
-      console.log(`<@${msg.author.id}> hat !backups genutzt.`);
-      console.log(`Reply ${msg.author.username}: [backups]`);
-      if (!backups.length) return msg.reply("Es sind keine Backups vorhanden.");
-      const embed = new EmbedBuilder()
-        .setColor(EMBED_COLOR)
-        .setTitle("Backups")
-        .setDescription(
-          backups
-            .map(
-              (b) =>
-                `**${b.id}** | \`${b.file}\` | ${(b.size / 1048576).toFixed(2)} MB | <t:${Math.floor(b.mtime / 1000)}:f>`,
-            )
-            .join("\n"),
-        )
-        .setFooter({ text: "Laden mit !backups load <id>" });
-      return msg.reply({ embeds: [embed] });
-    }
-    if (sub !== "load") return;
-    const id = parseInt(args[2]);
-    if (!Number.isInteger(id))
-      return denyReply(msg, "Nutzung: `!backups load <id>`");
-    if (restoreBusy)
-      return denyReply(msg, "Es läuft bereits eine Wiederherstellung.");
-    const backup = listBackups().find((b) => b.id === id);
-    if (!backup)
-      return denyReply(
-        msg,
-        `Backup ${id} existiert nicht. Nutze \`!backups\`.`,
-      );
-    for (const [oldToken, old] of pendingRestores) {
-      if (old.userId === msg.author.id) pendingRestores.delete(oldToken);
-    }
-    const token = crypto.randomBytes(8).toString("hex");
-    pendingRestores.set(token, {
-      file: backup.file,
+    return startBackups({
+      sub: args[1]?.toLowerCase(),
+      id: parseInt(args[2]),
       userId: msg.author.id,
-      stage: "confirm",
-      expiresAt: Date.now() + RESTORE_CONFIRM_MS,
+      username: msg.author.username,
+      say: function (text) {
+        return denyReply(msg, text);
+      },
+      send: function (payload) {
+        return msg.reply(payload);
+      },
     });
-    const embed = new EmbedBuilder()
-      .setColor(EMBED_COLOR)
-      .setTitle("Backup laden")
-      .setDescription(
-        `Datei: \`${backup.file}\`\nErstellt: <t:${Math.floor(backup.mtime / 1000)}:f>\n\nDer aktuelle Datenbankstand wird durch dieses Backup ersetzt. Der Bot wird dafür kurz gestoppt und startet danach neu. Der aktuelle Stand wird vorher automatisch gesichert.\n\n**Bist du sicher?**`,
-      )
-      .setFooter({ text: "Kekse Bot | Backup System" });
-    const row = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId(`backup_yes_${token}`)
-        .setLabel("Ja, laden")
-        .setStyle(ButtonStyle.Danger),
-      new ButtonBuilder()
-        .setCustomId(`backup_no_${token}`)
-        .setLabel("Abbrechen")
-        .setStyle(ButtonStyle.Secondary),
-    );
-    console.log(
-      `<@${msg.author.id}> hat das Laden von ${backup.file} angefragt.`,
-    );
-    console.log(`Reply ${msg.author.username}: [backup load]`);
-    const confirmMsg = await msg.reply({ embeds: [embed], components: [row] });
-    setTimeout(() => {
-      const pending = pendingRestores.get(token);
-      if (!pending || pending.stage !== "confirm") return;
-      pendingRestores.delete(token);
-      console.log(`Die Anfrage zum Laden von ${backup.file} ist abgelaufen.`);
-      confirmMsg
-        .edit({
-          content: "Die Anfrage ist abgelaufen.",
-          embeds: [],
-          components: [],
-        })
-        .catch(noop);
-    }, RESTORE_CONFIRM_MS);
   });
   client.on("interactionCreate", async (interaction) => {
     if (!interaction.isButton()) return;
@@ -7637,153 +7898,36 @@ export function initRefunds(client) {
   client.on("messageCreate", async (msg) => {
     if (msg.author.bot || !msg.guild || !msg.member) return;
     if (!/^!refund(\s|$)/i.test(msg.content)) return;
-    if (!msg.member.roles.cache.has(config.roles.team))
-      return denyReply(
-        msg,
-        "Du hast keine Berechtigung diesen Befehl zu nutzen.",
-      );
     const args = msg.content.trim().split(/\s+/);
     args.shift();
-    const userId = (args.shift() || "").replace(/[<@!>]/g, "");
-    const amount = parseInt(args.shift());
-    const description = clipText(args.join(" ").trim(), 500);
-    if (!/^\d{17,20}$/.test(userId) || isNaN(amount) || amount <= 0)
-      return denyReply(
-        msg,
-        "Nutzung: `!refund @User <Anzahl> <Beschreibung>`",
-      );
-    if (!msg.member.roles.cache.has(config.roles.economy))
-      return denyReply(
-        msg,
-        ACCOUNT_REQUIRED_TEXT,
-      );
-    const target = await client.users.fetch(userId).catch(returnNull);
-    if (!target) return denyReply(msg, "User nicht gefunden.");
-    const [logs, messages, bank] = await Promise.all([
-      collectRefundLogs(userId, target.username),
-      collectUserMessages(msg.guild, userId, 10),
-      collectBankLogs(userId, 10),
-    ]);
-    const id = await updateRefunds((data) => {
-      data.lastId += 1;
-      const newId = String(data.lastId);
-      data.items[newId] = {
-        id: newId,
-        amount,
-        description: description || null,
-        modId: msg.author.id,
-        modName: msg.author.username,
-        userId,
-        userName: target.username,
-        createdAt: Date.now(),
-        logs: logs.own,
-        errors: logs.errors,
-        bank,
-        messages,
-      };
-      return newId;
+    return startRefund({
+      userId: msg.author.id,
+      username: msg.author.username,
+      member: msg.member,
+      guild: msg.guild,
+      targetArg: args.shift(),
+      amount: parseInt(args.shift()),
+      description: args.join(" "),
+      say: function (text) {
+        return denyReply(msg, text);
+      },
     });
-    await withUserLock(msg.author.id, async () => {
-      await adjustBalance(msg.author.id, amount, `Refund-Guthaben #${id}`);
-    });
-    console.log(
-      `<@${msg.author.id}> hat Refund-Request #${id} über ${amount} Kekse für <@${userId}> erstellt.`,
-    );
-    return denyReply(
-      msg,
-      `Refund-Request **#${id}** erstellt. **${formatNumber(amount)} Kekse** wurden deinem Konto gutgeschrieben.`,
-    );
   });
   client.on("messageCreate", async (msg) => {
     if (msg.author.bot || !msg.guild || !msg.member) return;
     if (!/^!refunds\s*$/i.test(msg.content)) return;
-    if (!msg.member.roles.cache.has(config.roles.admin))
-      return denyReply(
-        msg,
-        "Du hast keine Berechtigung diesen Befehl zu nutzen.",
-      );
-    const items = Object.values(await readRefunds())
-      .sort((a, b) => b.createdAt - a.createdAt)
-      .slice(0, 25);
-    if (!items.length) {
-      const empty = await msg.reply("Es gibt keine offenen Refund-Requests.");
-      return setTimeout(() => {
-        empty.delete().catch(noop);
-        msg.delete().catch(noop);
-      }, 10000);
-    }
-    const embed = new EmbedBuilder()
-      .setColor(EMBED_COLOR)
-      .setTitle("Offene Refund-Requests")
-      .setDescription(
-        clipText(
-          items
-            .map(
-              (r) =>
-                `**#${r.id}** | <@${r.modId}> → <@${r.userId}> | ${formatNumber(r.amount)} Kekse | <t:${Math.floor(r.createdAt / 1000)}:R>`,
-            )
-            .join("\n"),
-          4000,
-        ),
-      )
-      .setFooter({
-        text: "Kekse Bot",
-      });
-    const select = new StringSelectMenuBuilder()
-      .setCustomId("refunds_select")
-      .setPlaceholder("Request auswählen")
-      .addOptions(
-        items.map((r) => ({
-          label: clipText(
-            `#${r.id} | ${r.userName} | ${formatNumber(r.amount)} Kekse`,
-            100,
-          ),
-          description: clipText(
-            `Mod: ${r.modName}${r.description ? " | " + r.description : ""}`,
-            100,
-          ),
-          value: r.id,
-        })),
-      );
-    const listMsg = await msg.reply({
-      embeds: [embed],
-      components: [
-        new ActionRowBuilder().addComponents(select),
-        new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId("refunds_cancel")
-            .setLabel("Abbrechen")
-            .setStyle(ButtonStyle.Danger),
-        ),
-      ],
-    });
-    const collector = listMsg.createMessageComponentCollector({
-      filter: (i) => i.user.id === msg.author.id,
-      idle: 60000,
-    });
-    collector.on("collect", async (interaction) => {
-      if (interaction.customId === "refunds_cancel") {
-        await interaction.deferUpdate().catch(noop);
-        return collector.stop("cancel");
-      }
-      const id = interaction.values[0];
-      const request = (await readRefunds())[id];
-      if (!request) {
-        return replyEphemeral(interaction, "Diese Request existiert nicht mehr.");
-      }
-      const sent = await sendRefundDm(interaction.user, request);
-      if (!sent) {
-        return replyEphemeral(interaction, "Die DM konnte nicht zugestellt werden. Erlaube Direktnachrichten und versuche es erneut.");
-      }
-      await interaction.deferUpdate().catch(noop);
-      console.log(
-        `<@${interaction.user.id}> hat Refund-Request #${id} angefordert.`,
-      );
-      collector.stop("selected");
-    });
-    collector.on("end", () => {
-      listMsg.delete().catch(noop);
-      msg.delete().catch(noop);
+    return startRefundList({
+      userId: msg.author.id,
+      member: msg.member,
+      say: function (text) {
+        return denyReply(msg, text);
+      },
+      send: function (payload) {
+        return msg.reply(payload);
+      },
+      cleanup: function () {
+        return msg.delete().catch(noop);
+      },
     });
   });
   client.on("interactionCreate", async (interaction) => {
@@ -7973,40 +8117,67 @@ export async function clanChange(client, member, action) {
   }
   throw new Error("Unbekannte Aktion.");
 }
+async function startMemberCommand(ctx) {
+  const sub = ctx.sub;
+  const targetId = parseDiscordId(ctx.targetArg);
+  if (!["add", "promote", "remove", "demote", "kick"].includes(sub)) return;
+  if (!targetId) {
+    return ctx.say("Nutzung: `!member <add|promote|demote|remove|kick> @User`");
+  }
+  try {
+    const target = await ctx.guild.members.fetch(targetId).catch(returnNull);
+    if (!target) return ctx.say("User nicht auf dem Server.");
+    const action =
+      sub === "add" || sub === "promote"
+        ? "promote"
+        : sub === "kick"
+          ? "kick"
+          : "demote";
+    if (sub === "add" && clanRankOf(target) !== 0) {
+      return ctx.say("User ist bereits im Clan.");
+    }
+    const result = await clanChange(client, target, action);
+    console.log(
+      `<@${ctx.userId}> hat "!member ${sub}" für <@${target.id}> genutzt (${result})`,
+    );
+    await ctx.ok(result);
+  } catch (error) {
+    await ctx.say(`:x: ${error.message}`);
+  }
+}
+async function runSlashMember(interaction) {
+  await interaction.deferReply({ flags: [MessageFlags.Ephemeral] });
+  return startMemberCommand({
+    sub: interaction.options.getString("aktion"),
+    targetArg: interaction.options.getUser("nutzer").id,
+    guild: interaction.guild,
+    userId: interaction.user.id,
+    say: function (text) {
+      return interaction.editReply({ content: text }).catch(noop);
+    },
+    ok: function (result) {
+      return interaction.editReply({ content: `✅ ${result}` }).catch(noop);
+    },
+  });
+}
 export function initMembers(client) {
-  client.on("messageCreate", async (msg) => {
+  client.on("messageCreate", async function (msg) {
     if (msg.author.bot || !msg.member) return;
     if (!msg.content.startsWith("!member")) return;
     if (!msg.member.roles.cache.has(config.roles.team)) return;
     const args = msg.content.trim().split(/\s+/);
-    const sub = args[1]?.toLowerCase();
-    const targetId = parseDiscordId(args[2]);
-    if (!["add", "promote", "remove", "demote", "kick"].includes(sub)) return;
-    if (!targetId) {
-      return msg
-        .reply("Nutzung: `!member <add|promote|demote|remove|kick> @User`")
-        .catch(noop);
-    }
-    try {
-      const target = await msg.guild.members.fetch(targetId).catch(returnNull);
-      if (!target)
-        return msg.reply("User nicht auf dem Server.").catch(noop);
-      const action =
-        sub === "add" || sub === "promote"
-          ? "promote"
-          : sub === "kick"
-            ? "kick"
-            : "demote";
-      if (sub === "add" && clanRankOf(target) !== 0)
-        return msg.reply("User ist bereits im Clan.").catch(noop);
-      const result = await clanChange(client, target, action);
-      console.log(
-        `<@${msg.author.id}> hat "!member ${sub}" für <@${target.id}> genutzt (${result})`,
-      );
-      await msg.react("✅").catch(noop);
-    } catch (error) {
-      await msg.reply(`:x: ${error.message}`).catch(noop);
-    }
+    return startMemberCommand({
+      sub: args[1]?.toLowerCase(),
+      targetArg: args[2],
+      guild: msg.guild,
+      userId: msg.author.id,
+      say: function (text) {
+        return msg.reply(text).catch(noop);
+      },
+      ok: function () {
+        return msg.react("✅").catch(noop);
+      },
+    });
   });
 }
 export function initReactions(client) {
@@ -12769,6 +12940,58 @@ const commands = [
     )
     .addSubcommand((sub) =>
       sub
+        .setName("add")
+        .setDescription("Schreibt einem Konto Kekse gut (nur Systemadministration)")
+        .addIntegerOption((opt) =>
+          opt
+            .setName("betrag")
+            .setDescription("Die Menge an Keksen")
+            .setMinValue(1)
+            .setRequired(true),
+        )
+        .addUserOption((opt) =>
+          opt
+            .setName("nutzer")
+            .setDescription("Das Konto (leer lassen für dein eigenes)")
+            .setRequired(false),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("remove")
+        .setDescription("Zieht einem Konto Kekse ab (nur Systemadministration)")
+        .addIntegerOption((opt) =>
+          opt
+            .setName("betrag")
+            .setDescription("Die Menge an Keksen")
+            .setMinValue(1)
+            .setRequired(true),
+        )
+        .addUserOption((opt) =>
+          opt
+            .setName("nutzer")
+            .setDescription("Das Konto (leer lassen für dein eigenes)")
+            .setRequired(false),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("see")
+        .setDescription("Zeigt dir per DM die Details eines Kontos (nur Systemadministration)")
+        .addUserOption((opt) =>
+          opt
+            .setName("nutzer")
+            .setDescription("Das Konto")
+            .setRequired(true),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("get")
+        .setDescription("Zeigt die Kekse im Umlauf an (nur Systemadministration)"),
+    )
+    .addSubcommand((sub) =>
+      sub
         .setName("pay")
         .setDescription("Überweist Kekse an einen anderen Spieler")
         .addUserOption((opt) =>
@@ -13081,6 +13304,97 @@ const commands = [
     .setContexts(0)
     .setIntegrationTypes(0),
   new SlashCommandBuilder()
+    .setName("refund")
+    .setDescription("Erstelle eine Refund-Anfrage für einen Nutzer")
+    .addUserOption((opt) =>
+      opt
+        .setName("nutzer")
+        .setDescription("Der Nutzer, der erstattet werden soll")
+        .setRequired(true),
+    )
+    .addIntegerOption((opt) =>
+      opt
+        .setName("anzahl")
+        .setDescription("Anzahl der Kekse")
+        .setMinValue(1)
+        .setRequired(true),
+    )
+    .addStringOption((opt) =>
+      opt
+        .setName("beschreibung")
+        .setDescription("Grund der Erstattung")
+        .setMaxLength(500)
+        .setRequired(false),
+    )
+    .setContexts(0)
+    .setIntegrationTypes(0),
+  new SlashCommandBuilder()
+    .setName("refunds")
+    .setDescription("Zeigt die offenen Refund-Anfragen")
+    .setContexts(0)
+    .setIntegrationTypes(0),
+  new SlashCommandBuilder()
+    .setName("member")
+    .setDescription("Verwaltet Mitglieder im Clan und im Team")
+    .addStringOption((opt) =>
+      opt
+        .setName("aktion")
+        .setDescription("Die Aktion")
+        .setRequired(true)
+        .addChoices(
+          { name: "add", value: "add" },
+          { name: "promote", value: "promote" },
+          { name: "demote", value: "demote" },
+          { name: "remove", value: "remove" },
+          { name: "kick", value: "kick" },
+        ),
+    )
+    .addUserOption((opt) =>
+      opt
+        .setName("nutzer")
+        .setDescription("Das Mitglied")
+        .setRequired(true),
+    )
+    .setContexts(0)
+    .setIntegrationTypes(0),
+  new SlashCommandBuilder()
+    .setName("backups")
+    .setDescription("Verwaltet die Datenbank-Backups")
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .addSubcommand((sub) =>
+      sub.setName("liste").setDescription("Zeigt alle vorhandenen Backups"),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("laden")
+        .setDescription("Lädt ein Backup")
+        .addIntegerOption((opt) =>
+          opt
+            .setName("id")
+            .setDescription("Die ID des Backups")
+            .setRequired(true),
+        ),
+    )
+    .setContexts(0)
+    .setIntegrationTypes(0),
+  new SlashCommandBuilder()
+    .setName("system")
+    .setDescription("Systembefehle für den Bot")
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .addStringOption((opt) =>
+      opt
+        .setName("aktion")
+        .setDescription("Die Aktion")
+        .setRequired(true)
+        .addChoices(
+          { name: "restart", value: "restart" },
+          { name: "update", value: "update" },
+          { name: "stop", value: "stop" },
+        ),
+    )
+    .setContexts(0)
+    .setIntegrationTypes(0),
+  new SlashCommandBuilder()
     .setName("dashboard-verify")
     .setDescription("Bestätigt eine Dashboard-Anmeldung")
     .addStringOption((opt) =>
@@ -13213,6 +13527,16 @@ async function handleSlashCommand(interaction) {
     if (!result.ok) payload.flags = [MessageFlags.Ephemeral];
     return interaction.reply(payload);
   }
+  if (commandName === "refund") return runSlashRefund(interaction);
+  if (commandName === "refunds") return runSlashRefundList(interaction);
+  if (commandName === "member") {
+    if (!member.roles.cache.has(config.roles.team)) {
+      return replyEphemeral(interaction, "Du hast keine Berechtigung diesen Befehl zu nutzen.");
+    }
+    return runSlashMember(interaction);
+  }
+  if (commandName === "backups") return runSlashBackups(interaction);
+  if (commandName === "system") return runSlashSystem(interaction);
   if (commandName === "trade") return runSlashTrade(interaction);
   if (commandName === "ssp") {
     return startMultiplayerSsp(createSlashDuelContext(interaction));
@@ -13559,6 +13883,16 @@ async function handleSlashCommand(interaction) {
   if (commandName === "bank") {
     const subCommand = options.getSubcommand();
     const hasEcoRole = member.roles.cache.has(config.roles.economy);
+    if (["add", "remove", "see", "get"].includes(subCommand)) {
+      if (user.id !== config.users.sysadmin) {
+        return replyEphemeral(interaction, "Du hast nicht die Berechtigung diese Funktion zu nutzen.");
+      }
+      if (subCommand === "get") {
+        const existingKekse = await initEconomyGetKekse(client);
+        return replyEphemeral(interaction, `Es sind aktuell ${existingKekse} Kekse im Umlauf.`);
+      }
+      return runBankAdmin(createSlashBankAdminContext(interaction, subCommand));
+    }
     if (subCommand === "payall") {
       await interaction.deferReply();
       return startPayall(createSlashPayallContext(interaction));
