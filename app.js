@@ -1034,7 +1034,7 @@ function buildHighscoreEmbed() {
       `Der Highscore liegt bei **${record}**.${holder}\n\nAktueller Stand: **${current}**`,
     )
     .setColor(EMBED_COLOR)
-    .setFooter({ text: "Kekse Bot" });
+    .setFooter({ text: "Kekse Clan" });
 }
 function buildStreakEmbed(member, data) {
   const status = getDailyStatus(data);
@@ -1068,7 +1068,7 @@ function buildStreakEmbed(member, data) {
       },
       { name: "Rolle", value: roleText },
     )
-    .setFooter({ text: "Kekse Bot" });
+    .setFooter({ text: "Kekse Clan" });
 }
 export async function initEconomyGetKekse(client) {
   try {
@@ -3038,7 +3038,7 @@ async function startRefundList(ctx) {
       ),
     )
     .setFooter({
-      text: "Kekse Bot",
+      text: "Kekse Clan",
     });
   const select = new StringSelectMenuBuilder()
     .setCustomId("refunds_select")
@@ -4422,7 +4422,7 @@ async function buildLeaderboardEmbed() {
         })
         .join("\n") || "Keine Daten",
     )
-    .setFooter({ text: "Kekse Bot" })
+    .setFooter({ text: "Kekse Clan" })
     .setTimestamp();
 }
 function buildTopEmbed() {
@@ -4441,7 +4441,7 @@ function buildTopEmbed() {
         .join("\n") || "Keine Daten",
     )
     .setColor(EMBED_COLOR)
-    .setFooter({ text: "Kekse Bot" });
+    .setFooter({ text: "Kekse Clan" });
 }
 function buildBankHelpEmbed(slash) {
   const prefix = slash ? "/bank" : "!bank";
@@ -6150,7 +6150,7 @@ async function buildWarnsEmbed(user) {
         })
         .join("\n"),
     )
-    .setFooter({ text: "Kekse Bot" });
+    .setFooter({ text: "Kekse Clan" });
 }
 function moderationErrorText(error) {
   if (error.userMessage) return error.userMessage;
