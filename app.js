@@ -3209,6 +3209,156 @@ async function runSlashBackups(interaction) {
     },
   });
 }
+async function postShopPanel(guild, setupId, description) {
+  await setEcoData(`setup_${setupId}`, {
+    description: description,
+    exists: true,
+  });
+  const shopChannel = guild.channels.cache.get(config.channels.shop);
+  if (!shopChannel) return false;
+  const shopEmbed = new EmbedBuilder()
+    .setTitle(`🛒 Kekse Shop`)
+    .setDescription(description)
+    .setColor(EMBED_COLOR)
+    .addFields(
+      {
+        name: "🎉 Double Chance Giveaway",
+        value: "`10.000 Kekse (Basispreis)`",
+        inline: true,
+      },
+      {
+        name: "🛡️ Counting Puffer",
+        value: "`2.500 Kekse (Basispreis)`",
+        inline: true,
+      },
+      {
+        name: "\u200b",
+        value: "\u200b",
+        inline: true,
+      },
+      {
+        name: "⚡ Counting XP Booster (30 Min)",
+        value: "`5.000 Kekse (Basispreis)`",
+        inline: true,
+      },
+      {
+        name: "🔥 Counting XP Booster (60 Min)",
+        value: "`10.000 Kekse (Basispreis)`",
+        inline: true,
+      },
+      {
+        name: "\u200b",
+        value: "\u200b",
+        inline: true,
+      },
+      {
+        name: "✨ + XP (Rangsystem)",
+        value: "`Individuell`",
+        inline: true,
+      },
+      {
+        name: "⬆️ Rang-Upgrade (Rangsystem)",
+        value: "`Individuell`",
+        inline: true,
+      },
+      {
+        name: "\u200b",
+        value: "\u200b",
+        inline: true,
+      },
+      {
+        name: "💎 VIP Rolle (7d)",
+        value: "`500.000 Kekse (Basispreis)`",
+        inline: true,
+      },
+      {
+        name: "🍪 Verkohlter Keks",
+        value: "`500 Kekse (Basispreis)`",
+        inline: true,
+      },
+      {
+        name: "\u200b",
+        value: "\u200b",
+        inline: true,
+      },
+      {
+        name: "🥠 Glückskeks",
+        value: "`100 Kekse (Basispreis)`",
+        inline: true,
+      },
+      {
+        name: "\u200b",
+        value: "\u200b",
+        inline: true,
+      },
+    )
+    .setFooter({
+      text: "Ab einem Kontostand von 100.000 Keksen steigen die Preise um 2% des Betrags.\nGekaufte Items löst du mit \`!inventory\` ein. Für den Einkauf benötigst du ein registriertes Konto (!bank create).",
+    });
+  const row1 = new ActionRowBuilder().addComponents(
+    [
+      ["shop_puffer", "Counting Puffer", "🛡️"],
+      ["shop_xp30", "XP Booster 30m", "⚡"],
+      ["shop_xp60", "XP Booster 60m", "🔥"],
+    ].map(([id, label, emoji]) =>
+      new ButtonBuilder()
+        .setCustomId(id)
+        .setLabel(label)
+        .setEmoji(emoji)
+        .setStyle(ButtonStyle.Secondary),
+    ),
+  );
+  const row2 = new ActionRowBuilder().addComponents(
+    [
+      ["shop_giveaway", "Giveaway Chance", "🎉"],
+      ["shop_xpUp", "+ XP Rangsystem", "✨"],
+      ["shop_rankUp", "Rang-Upgrade", "⬆️"],
+    ].map(([id, label, emoji]) =>
+      new ButtonBuilder()
+        .setCustomId(id)
+        .setLabel(label)
+        .setEmoji(emoji)
+        .setStyle(ButtonStyle.Secondary),
+    ),
+  );
+  const row3 = new ActionRowBuilder().addComponents(
+    [
+      ["shop_vip", "VIP-Rolle", "💎"],
+      ["shop_charred", "Verkohlter Keks", "🍪"],
+      ["shop_compliment", "Glückskeks", "🥠"],
+    ].map(([id, label, emoji]) =>
+      new ButtonBuilder()
+        .setCustomId(id)
+        .setLabel(label)
+        .setEmoji(emoji)
+        .setStyle(ButtonStyle.Secondary),
+    ),
+  );
+  await shopChannel.send({
+    embeds: [shopEmbed],
+    components: [row1, row2, row3],
+  });
+  console.log(`Neuer Shop erstellt (setup_${setupId})`);
+  return true;
+}
+async function postChangelog(guild, items, log) {
+  const changelogChannel = guild.channels.cache.get(config.channels.changelog);
+  if (!changelogChannel || items.length === 0) return false;
+  const date = new Date().toLocaleDateString("de-DE", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+  const updateList = items
+    .map(function (item) {
+      return `- ${item}`;
+    })
+    .join("\n");
+  const messageFormat = `<@&${config.roles.changelog}>\n**:wrench: Änderungen (${date})**\n${updateList}`;
+  await changelogChannel.send(messageFormat);
+  await log("changelog", changelogChannel.toString(), updateList);
+  return true;
+}
 const payallBusy = new Set();
 const userLocks = new Map();
 function withUserLock(userId, task) {
@@ -4394,135 +4544,8 @@ export async function initEconomySystem(client) {
       const description =
         args.slice(2).join(" ") ||
         "Kaufe dir hier von deinen Keksen Booster, Rollen und Puffer\n";
-      await setEcoData(`setup_${setupId}`, {
-        description: description,
-        exists: true,
-      });
-      const shopChannel = msg.guild.channels.cache.get(config.channels.shop);
-      if (!shopChannel) return msg.reply("Shop-Kanal wurde nicht gefunden!");
-      const shopEmbed = new EmbedBuilder()
-        .setTitle(`🛒 Kekse Shop`)
-        .setDescription(description)
-        .setColor(EMBED_COLOR)
-        .addFields(
-          {
-            name: "🎉 Double Chance Giveaway",
-            value: "`10.000 Kekse (Basispreis)`",
-            inline: true,
-          },
-          {
-            name: "🛡️ Counting Puffer",
-            value: "`2.500 Kekse (Basispreis)`",
-            inline: true,
-          },
-          {
-            name: "\u200b",
-            value: "\u200b",
-            inline: true,
-          },
-          {
-            name: "⚡ Counting XP Booster (30 Min)",
-            value: "`5.000 Kekse (Basispreis)`",
-            inline: true,
-          },
-          {
-            name: "🔥 Counting XP Booster (60 Min)",
-            value: "`10.000 Kekse (Basispreis)`",
-            inline: true,
-          },
-          {
-            name: "\u200b",
-            value: "\u200b",
-            inline: true,
-          },
-          {
-            name: "✨ + XP (Rangsystem)",
-            value: "`Individuell`",
-            inline: true,
-          },
-          {
-            name: "⬆️ Rang-Upgrade (Rangsystem)",
-            value: "`Individuell`",
-            inline: true,
-          },
-          {
-            name: "\u200b",
-            value: "\u200b",
-            inline: true,
-          },
-          {
-            name: "💎 VIP Rolle (7d)",
-            value: "`500.000 Kekse (Basispreis)`",
-            inline: true,
-          },
-          {
-            name: "🍪 Verkohlter Keks",
-            value: "`500 Kekse (Basispreis)`",
-            inline: true,
-          },
-          {
-            name: "\u200b",
-            value: "\u200b",
-            inline: true,
-          },
-          {
-            name: "🥠 Glückskeks",
-            value: "`100 Kekse (Basispreis)`",
-            inline: true,
-          },
-          {
-            name: "\u200b",
-            value: "\u200b",
-            inline: true,
-          },
-        )
-        .setFooter({
-          text: "Ab einem Kontostand von 100.000 Keksen steigen die Preise um 2% des Betrags.\nGekaufte Items löst du mit \`!inventory\` ein. Für den Einkauf benötigst du ein registriertes Konto (!bank create).",
-        });
-      const row1 = new ActionRowBuilder().addComponents(
-        [
-          ["shop_puffer", "Counting Puffer", "🛡️"],
-          ["shop_xp30", "XP Booster 30m", "⚡"],
-          ["shop_xp60", "XP Booster 60m", "🔥"],
-        ].map(([id, label, emoji]) =>
-          new ButtonBuilder()
-            .setCustomId(id)
-            .setLabel(label)
-            .setEmoji(emoji)
-            .setStyle(ButtonStyle.Secondary),
-        ),
-      );
-      const row2 = new ActionRowBuilder().addComponents(
-        [
-          ["shop_giveaway", "Giveaway Chance", "🎉"],
-          ["shop_xpUp", "+ XP Rangsystem", "✨"],
-          ["shop_rankUp", "Rang-Upgrade", "⬆️"],
-        ].map(([id, label, emoji]) =>
-          new ButtonBuilder()
-            .setCustomId(id)
-            .setLabel(label)
-            .setEmoji(emoji)
-            .setStyle(ButtonStyle.Secondary),
-        ),
-      );
-      const row3 = new ActionRowBuilder().addComponents(
-        [
-          ["shop_vip", "VIP-Rolle", "💎"],
-          ["shop_charred", "Verkohlter Keks", "🍪"],
-          ["shop_compliment", "Glückskeks", "🥠"],
-        ].map(([id, label, emoji]) =>
-          new ButtonBuilder()
-            .setCustomId(id)
-            .setLabel(label)
-            .setEmoji(emoji)
-            .setStyle(ButtonStyle.Secondary),
-        ),
-      );
-      await shopChannel.send({
-        embeds: [shopEmbed],
-        components: [row1, row2, row3],
-      });
-      console.log(`Neuer Shop erstellt (setup_${setupId})`);
+      const posted = await postShopPanel(msg.guild, setupId, description);
+      if (!posted) return msg.reply("Shop-Kanal wurde nicht gefunden!");
       console.log(
         `Reply ${msg.author.username}: Shop erfolgreich im Kanal #Shop erstellt.`,
       );
@@ -7318,20 +7341,10 @@ export function registerMessageCommands(client) {
     }
     if (cmd === "changelog") {
       await deleteCmd();
-      const changelogChannel = msg.guild.channels.cache.get(
-        config.channels.changelog,
-      );
-      if (!changelogChannel || args.length === 0) return;
-      const date = new Date().toLocaleDateString("de-DE", {
-        day: "2-digit",
-        month: "2-digit",
-        year: "numeric",
-      });
-      const updateList = args.map((item) => `- ${item}`).join("\n");
-      const messageFormat = `<@&${config.roles.changelog}>\n**:wrench: Änderungen (${date})**\n${updateList}`;
-      await changelogChannel.send(messageFormat);
-      await sendKekseLog("changelog", changelogChannel.toString(), updateList);
-      console.log(`<@${msg.author.id}> hat die "changelog"-Funktion genutzt`);
+      const posted = await postChangelog(msg.guild, args, sendKekseLog);
+      if (posted) {
+        console.log(`<@${msg.author.id}> hat die "changelog"-Funktion genutzt`);
+      }
     }
     if (cmd === "embed") {
       await deleteCmd();
@@ -8742,6 +8755,34 @@ export async function initTickets(client) {
           });
         }
       }
+    }
+  });
+  client.on("interactionCreate", async function (interaction) {
+    if (!interaction.isChatInputCommand()) return;
+    if (interaction.commandName === "close") {
+      if (!interaction.member.roles.cache.has(config.roles.team)) {
+        return replyEphemeral(
+          interaction,
+          "Du hast keine Berechtigung diesen Befehl zu nutzen.",
+        );
+      }
+      await replyEphemeral(interaction, "Ticket-Schließung initiiert...");
+      await closeTicket(interaction.channel, interaction.user);
+      console.log(
+        `<@${interaction.user.id}> hat ${interaction.channel} geschlossen`,
+      );
+    }
+    if (interaction.commandName === "delete") {
+      if (!interaction.member.roles.cache.has(config.roles.admin)) {
+        return replyEphemeral(
+          interaction,
+          "Du hast keine Berechtigung diesen Befehl zu nutzen.",
+        );
+      }
+      await interaction.reply("Kanal wird gelöscht...");
+      setTimeout(function () {
+        interaction.channel.delete().catch(noop);
+      }, 3000);
     }
   });
   client.on("messageCreate", async (msg) => {
@@ -13396,6 +13437,92 @@ const commands = [
     .setContexts(0)
     .setIntegrationTypes(0),
   new SlashCommandBuilder()
+    .setName("changelog")
+    .setDescription("Veröffentlicht einen Changelog")
+    .addStringOption((opt) =>
+      opt
+        .setName("punkte")
+        .setDescription("Die Änderungen, getrennt mit Semikolon (;)")
+        .setRequired(true),
+    )
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+    .setContexts(0)
+    .setIntegrationTypes(0),
+  new SlashCommandBuilder()
+    .setName("setup")
+    .setDescription("Erstellt Panels in diesem Kanal")
+    .addSubcommand((sub) =>
+      sub.setName("rules").setDescription("Erstellt das Regelwerk"),
+    )
+    .addSubcommand((sub) =>
+      sub.setName("verify").setDescription("Erstellt das Verifizierungs-Panel"),
+    )
+    .addSubcommand((sub) =>
+      sub.setName("ticket").setDescription("Erstellt das Ticket-Panel"),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("dashboardinfo")
+        .setDescription("Erstellt das Dashboard-Info-Panel"),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("daily")
+        .setDescription("Erstellt das Daily-Panel")
+        .addStringOption((opt) =>
+          opt
+            .setName("id")
+            .setDescription("Die Setup-ID")
+            .setRequired(true),
+        )
+        .addStringOption((opt) =>
+          opt
+            .setName("beschreibung")
+            .setDescription("Beschreibungstext des Panels")
+            .setRequired(false),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("shop")
+        .setDescription("Erstellt den Shop im Shop-Kanal")
+        .addStringOption((opt) =>
+          opt
+            .setName("id")
+            .setDescription("Die Setup-ID")
+            .setRequired(true),
+        )
+        .addStringOption((opt) =>
+          opt
+            .setName("beschreibung")
+            .setDescription("Beschreibungstext des Shops")
+            .setRequired(false),
+        ),
+    )
+    .setContexts(0)
+    .setIntegrationTypes(0),
+  new SlashCommandBuilder()
+    .setName("wage")
+    .setDescription("Lohn für das Team")
+    .addSubcommand((sub) =>
+      sub
+        .setName("pay")
+        .setDescription("Zahlt den monatlichen Team-Lohn manuell aus"),
+    )
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .setContexts(0)
+    .setIntegrationTypes(0),
+  new SlashCommandBuilder()
+    .setName("close")
+    .setDescription("Schließt das aktuelle Ticket")
+    .setContexts(0)
+    .setIntegrationTypes(0),
+  new SlashCommandBuilder()
+    .setName("delete")
+    .setDescription("Löscht den aktuellen Kanal")
+    .setContexts(0)
+    .setIntegrationTypes(0),
+  new SlashCommandBuilder()
     .setName("dashboard-verify")
     .setDescription("Bestätigt eine Dashboard-Anmeldung")
     .addStringOption((opt) =>
@@ -13603,6 +13730,97 @@ async function handleSlashCommand(interaction) {
       `Titel: ${title}\nText: ${text}`,
     );
     console.log(`<@${user.id}> hat die "embed"-Funktion genutzt`);
+  }
+  if (commandName === "changelog") {
+    const items = String(options.getString("punkte") || "")
+      .split(";")
+      .map(function (item) {
+        return item.trim();
+      })
+      .filter(Boolean);
+    const posted = await postChangelog(guild, items, sendKekseLog);
+    if (!posted) {
+      return replyEphemeral(
+        interaction,
+        "Der Changelog-Kanal wurde nicht gefunden oder es wurden keine Punkte angegeben.",
+      );
+    }
+    console.log(`<@${user.id}> hat die "changelog"-Funktion genutzt`);
+    return replyEphemeral(interaction, "Changelog wurde gesendet.");
+  }
+  if (commandName === "setup") {
+    const sub = options.getSubcommand();
+    const isSysadmin = user.id === config.users.sysadmin;
+    const isTeam = member.roles.cache.has(config.roles.team);
+    const noPermission = "Du bist nicht berechtigt System Befehle zu nutzen.";
+    if (["rules", "verify", "ticket"].includes(sub) && !isTeam) {
+      return replyEphemeral(interaction, noPermission);
+    }
+    if (["dashboardinfo", "daily", "shop"].includes(sub) && !isSysadmin) {
+      return replyEphemeral(interaction, noPermission);
+    }
+    if (sub === "rules") {
+      await postRules(currentChannel);
+      return replyEphemeral(interaction, "Das Regelwerk wurde erstellt.");
+    }
+    if (sub === "verify") {
+      const verifyChannel = client.channels.cache.get(config.channels.verify);
+      if (!verifyChannel) {
+        return replyEphemeral(interaction, "Der Verify-Kanal wurde nicht gefunden.");
+      }
+      await postVerifyPanel(verifyChannel);
+      console.log(`Send: [Verify]`);
+      await sendActionLog(
+        user,
+        "Verification System",
+        "Verification Setup",
+        `Das Verifizierungs-Panel wurde in <#${config.channels.verify}> neu aufgesetzt.`,
+      );
+      return replyEphemeral(interaction, "Das Verifizierungs-Panel wurde neu aufgesetzt.");
+    }
+    if (sub === "ticket") {
+      await postTicketPanel(currentChannel);
+      console.log(`<@${user.id}> hat ein neues Ticket-Panel erstellt`);
+      return replyEphemeral(interaction, "Das Ticket-Panel wurde erstellt.");
+    }
+    if (sub === "dashboardinfo") {
+      await postDashboardInfoPanel(currentChannel);
+      return replyEphemeral(interaction, "Das Dashboard-Info-Panel wurde erstellt.");
+    }
+    if (sub === "daily") {
+      const setupId = options.getString("id");
+      const description =
+        options.getString("beschreibung") ||
+        "Hole dir hier deine täglichen Kekse ab!";
+      await postDailyPanel(currentChannel, setupId, description);
+      console.log(`Neues Daily Setup erstellt. (daily_claim_${setupId})`);
+      return replyEphemeral(interaction, "Das Daily-Panel wurde erstellt.");
+    }
+    if (sub === "shop") {
+      const setupId = options.getString("id");
+      const description =
+        options.getString("beschreibung") ||
+        "Kaufe dir hier von deinen Keksen Booster, Rollen und Puffer\n";
+      const posted = await postShopPanel(guild, setupId, description);
+      if (!posted) {
+        return replyEphemeral(interaction, "Shop-Kanal wurde nicht gefunden!");
+      }
+      return replyEphemeral(
+        interaction,
+        `Shop erfolgreich im Kanal <#${config.channels.shop}> erstellt`,
+      );
+    }
+  }
+  if (commandName === "wage") {
+    if (user.id !== config.users.sysadmin) {
+      return replyEphemeral(interaction, "Du bist nicht berechtigt System Befehle zu nutzen.");
+    }
+    await interaction.deferReply({ flags: [MessageFlags.Ephemeral] });
+    await wage(true);
+    console.log(
+      `Team-Mitgliedern wurde der monatliche Lohn manuell gutgeschrieben.`,
+    );
+    return interaction.editReply({ content: "Der monatliche Lohn wurde ausgezahlt." });
   }
   if (commandName === "dm") {
     const userId = options.getString("userid");
