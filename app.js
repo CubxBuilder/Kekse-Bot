@@ -432,6 +432,52 @@ function formatArgs(args) {
 function captureLog(type, args) {
   writeLogLine({ t: Date.now(), type, m: formatArgs(args) });
 }
+async function appendEconomyHistory(key, entry, limit) {
+  try {
+    const StorageModel = mongoose.model("BotStorage");
+    await StorageModel.updateOne(
+      { namespace: "economy", key },
+      {
+        $push: {
+          "value.history": {
+            $each: [entry],
+            $position: 0,
+            $slice: limit,
+          },
+        },
+      },
+      { upsert: true },
+    );
+  } catch (err) {
+    console.error(err);
+  }
+}
+function logInventory(userId, item, amount, type, description) {
+  return appendEconomyHistory(
+    "invlog_" + userId,
+    { timestamp: Date.now(), item, amount, type, description },
+    100,
+  );
+}
+function logXp(userId, amount, type, description, tier, xp) {
+  return appendEconomyHistory(
+    "xplog_" + userId,
+    {
+      timestamp: Date.now(),
+      amount,
+      type,
+      description,
+      rank: ROLES_TIERS[tier] ? ROLES_TIERS[tier].name : "",
+      xp,
+    },
+    100,
+  );
+}
+const XP_LOG_SKIP = ["Message", "Voice-Channel", "Giveaway Teilnahme"];
+function logXpChange(userId, amount, type, description, tier, xp) {
+  if (XP_LOG_SKIP.includes(description)) return Promise.resolve();
+  return logXp(userId, amount, type, description || "Unbekannt", tier, xp);
+}
 async function logTransaction(userId, amount, type, description) {
   try {
     const StorageModel = mongoose.model("BotStorage");
@@ -764,7 +810,12 @@ async function handleRankConfirm(interaction) {
       "minus",
       `Shop-Kauf`,
     );
-    await addXP(interaction.user.id, ROLES_TIERS[rank].needed - xp, client);
+    await addXP(
+      interaction.user.id,
+      ROLES_TIERS[rank].needed - xp,
+      client,
+      `Shop: Rang ${next.name}`,
+    );
     await sendPurchaseReceipt(
       interaction.user,
       `Rang ${next.name}`,
@@ -1226,6 +1277,7 @@ async function activateInventoryItem(member, type) {
     try {
       await member.send(compliment);
       console.log(`<@${userId}> hat ${item.name} eingelöst.`);
+      await logInventory(userId, item.name, 1, "minus", "Eingelöst");
       return { ok: true, text: `**${item.name}** wurde eingelöst. Du hast eine DM erhalten.` };
     } catch {
       await updateInventory(userId, function (inv) {
@@ -1236,6 +1288,7 @@ async function activateInventoryItem(member, type) {
   }
   if (!item.roleId) {
     console.log(`<@${userId}> hat ${item.name} eingelöst.`);
+    await logInventory(userId, item.name, 1, "minus", "Eingelöst");
     return {
       ok: true,
       text: `**${item.name}** wurde eingelöst. ${item.info}.`,
@@ -1252,6 +1305,7 @@ async function activateInventoryItem(member, type) {
     }
     await member.roles.add(item.roleId);
     console.log(`<@${userId}> hat ${item.name} eingelöst.`);
+    await logInventory(userId, item.name, 1, "minus", "Eingelöst");
     const until = expiresAt
       ? ` Läuft <t:${Math.floor(expiresAt / 1000)}:R> ab.`
       : "";
@@ -1412,6 +1466,13 @@ async function handleShopItem(interaction, itemType, confirmed) {
     await updateInventory(userId, function (inv) {
       inv.items[itemType] += 1;
     });
+    await logInventory(
+      userId,
+      item.name,
+      1,
+      "plus",
+      `Shop-Kauf (${formatNumber(price)} Kekse)`,
+    );
 
     console.log(`<@${userId}> hat ${item.name} im Shop erworben.`);
 
@@ -1762,6 +1823,27 @@ async function executeTrade(session) {
             `Trade mit ${from.name} rückgängig`,
           );
         });
+      }
+    }
+    for (const [from, to] of [
+      [session.a, session.b],
+      [session.b, session.a],
+    ]) {
+      for (const [type, count] of Object.entries(from.items)) {
+        await logInventory(
+          from.id,
+          getTradeItemName(type),
+          count,
+          "minus",
+          `Trade mit ${to.name}`,
+        );
+        await logInventory(
+          to.id,
+          getTradeItemName(type),
+          count,
+          "plus",
+          `Trade mit ${from.name}`,
+        );
       }
     }
     return { ok: true };
@@ -5503,7 +5585,10 @@ export async function advent2026(client) {
         await logTransaction(userId, reward.amount, "plus", `Adventskalender 2026 - Türchen ${today}`);
       }
       if (reward.type === "xp") await addXP(userId, reward.amount, client, "Advent 2026");
-      if (reward.type === "item") await updateInventory(userId, inv => { inv.items[reward.item] = (inv.items[reward.item] || 0) + reward.amount; });
+      if (reward.type === "item") {
+        await updateInventory(userId, inv => { inv.items[reward.item] = (inv.items[reward.item] || 0) + reward.amount; });
+        await logInventory(userId, getTradeItemName(reward.item), reward.amount, "plus", `Adventskalender 2026 - Türchen ${today}`);
+      }
       if (today === 24) {
         eco.balance = (eco.balance || 0) + 10000;
         if (!eco.userId) eco.userId = userId;
@@ -5512,6 +5597,8 @@ export async function advent2026(client) {
         await logTransaction(userId, 10000, "plus", "Adventskalender 2026 - Türchen 24");
         await updateInventory(userId, inv => { inv.items.vip = (inv.items.vip || 0) + 1; });
         await updateInventory(userId, inv => { inv.items.christmasCookie = (inv.items.christmasCookie || 0) + 1; });
+        await logInventory(userId, getTradeItemName("vip"), 1, "plus", "Adventskalender 2026 - Türchen 24");
+        await logInventory(userId, getTradeItemName("christmasCookie"), 1, "plus", "Adventskalender 2026 - Türchen 24");
       }
       data.claimed = data.claimed || {};
       data.claimed[today] = Date.now();
@@ -8953,11 +9040,13 @@ const invitesTracker = new Map();
 export async function addXP(userId, xpAmount, client, description) {
   if (xpAmount <= 0) return;
   const userData = await getXpData(userId);
-  let currentTier = userData.rang !== undefined ? userData.rang : 0;
+  const startTier = userData.rang !== undefined ? userData.rang : 0;
+  let currentTier = startTier;
   let currentXp = userData.xp !== undefined ? userData.xp : 0;
   if (currentTier >= ROLES_TIERS.length - 1) {
     currentXp += xpAmount;
     await setXpData(userId, { rang: currentTier, xp: currentXp });
+    await logXpChange(userId, xpAmount, "plus", description, currentTier, currentXp);
     return;
   }
   currentXp += xpAmount;
@@ -8972,6 +9061,17 @@ export async function addXP(userId, xpAmount, client, description) {
   }
   console.log(`<@${userId}> +${xpAmount} XP | ${description}`);
   await setXpData(userId, { rang: currentTier, xp: currentXp });
+  await logXpChange(userId, xpAmount, "plus", description, currentTier, currentXp);
+  if (leveledUp) {
+    await logXp(
+      userId,
+      0,
+      "rank",
+      `Rang: ${ROLES_TIERS[startTier].name} → ${ROLES_TIERS[currentTier].name}`,
+      currentTier,
+      currentXp,
+    );
+  }
   if (leveledUp && client) {
     try {
       const guild = await client.guilds.fetch(GUILD_ID);
@@ -8996,7 +9096,8 @@ async function applyTierRole(userId, tier, client) {
 export async function removeXP(userId, amount, client, description) {
   if (amount <= 0) return;
   const d = await getXpData(userId);
-  let tier = d.rang !== undefined ? d.rang : 0;
+  const startTier = d.rang !== undefined ? d.rang : 0;
+  let tier = startTier;
   let xp = (d.xp !== undefined ? d.xp : 0) - amount;
   let changed = false;
   while (xp < 0 && tier > 0) {
@@ -9005,9 +9106,20 @@ export async function removeXP(userId, amount, client, description) {
     changed = true;
   }
   if (xp < 0) xp = 0;
-  console.log(`<@${userId}> -${xpAmount} XP | ${description}`);
+  console.log(`<@${userId}> -${amount} XP | ${description}`);
   await setXpData(userId, { rang: tier, xp });
-  if (changed) await applyTierRole(userId, tier, client);
+  await logXpChange(userId, amount, "minus", description, tier, xp);
+  if (changed) {
+    await logXp(
+      userId,
+      0,
+      "rank",
+      `Rang: ${ROLES_TIERS[startTier].name} → ${ROLES_TIERS[tier].name}`,
+      tier,
+      xp,
+    );
+    await applyTierRole(userId, tier, client);
+  }
 }
 const xpCooldown = new Map();
 export async function handleMessageXP(message) {
@@ -9893,6 +10005,16 @@ async function dashLog(level, action, userId, details) {
     .setTimestamp();
   await ch.send({ embeds: [embed] }).catch(noop);
 }
+function getActiveItems(member, userId, expirations) {
+  if (!member) return [];
+  const list = [];
+  for (const item of Object.values(SHOP_CATALOG)) {
+    if (!item.roleId || !member.roles.cache.has(item.roleId)) continue;
+    const entry = expirations[userId + "_" + item.roleId];
+    list.push({ name: item.name, expiresAt: entry ? entry.expiresAt : null });
+  }
+  return list;
+}
 async function buildUserDatabase(guild) {
   const Storage = mongoose.model("BotStorage");
   const [ecoDocs, xpDocs] = await Promise.all([
@@ -9901,11 +10023,21 @@ async function buildUserDatabase(guild) {
   ]);
   const ecoMap = new Map();
   const txLogs = {};
+  const invLogs = {};
+  const xpLogs = {};
+  const inventories = {};
   for (const doc of ecoDocs) {
     if (/^\d+$/.test(doc.key) && doc.value) ecoMap.set(doc.key, doc.value);
     else if (doc.key.startsWith("tx_") && doc.value?.history)
       txLogs[doc.key.replace("tx_", "")] = doc.value.history;
+    else if (doc.key.startsWith("invlog_") && doc.value?.history)
+      invLogs[doc.key.replace("invlog_", "")] = doc.value.history;
+    else if (doc.key.startsWith("xplog_") && doc.value?.history)
+      xpLogs[doc.key.replace("xplog_", "")] = doc.value.history;
+    else if (doc.key.startsWith("inv_") && doc.value)
+      inventories[doc.key.replace("inv_", "")] = normalizeInventory(doc.value);
   }
+  const expirations = (await dbGet("shop", "expirations", true)) || {};
   const xpMap = new Map(xpDocs.map((d) => [d.key, d.value || {}]));
   const modData = await getMData("moderation");
   const warnsMap = modData.warns || {};
@@ -9954,9 +10086,10 @@ async function buildUserDatabase(guild) {
       balance: eco.balance ?? 0,
       accountActive: hasAccount && !eco.blocked,
       warns: warnsMap[id] || [],
+      activeItems: getActiveItems(member, id, expirations),
     });
   }
-  return { users, txLogs };
+  return { users, txLogs, invLogs, xpLogs, inventories };
 }
 let statsCache = { time: 0, data: null };
 function collectLogMentions(guild, logs) {
@@ -10064,9 +10197,9 @@ app.get("/api/stats", requireDashboardAuth, async (req, res) => {
       pingDoc && pingDoc.value && Array.isArray(pingDoc.value.history)
         ? pingDoc.value.history
         : [];
-    const { users, txLogs } = guild
+    const { users, txLogs, invLogs, xpLogs, inventories } = guild
       ? await buildUserDatabase(guild)
-      : { users: [], txLogs: {} };
+      : { users: [], txLogs: {}, invLogs: {}, xpLogs: {}, inventories: {} };
     const payload = {
       guild: {
         name: guild?.name || "Kekse Server",
@@ -10092,6 +10225,9 @@ app.get("/api/stats", requireDashboardAuth, async (req, res) => {
       },
       userDatabase: users,
       transactionLogs: txLogs,
+      inventoryLogs: invLogs,
+      xpLogs,
+      inventories,
     };
     statsCache = { time: Date.now(), data: payload };
     res.json(payload);
@@ -10747,6 +10883,14 @@ if (
         if (next < 0 || next >= ROLES_TIERS.length)
           fail("Kein weiterer Rang möglich.");
         await setXpData(userId, { rang: next, xp: 0 });
+        await logXp(
+          userId,
+          0,
+          "rank",
+          `Dashboard: Rang ${ROLES_TIERS[cur].name} → ${ROLES_TIERS[next].name}`,
+          next,
+          0,
+        );
         await applyTierRole(userId, next, client);
         info = `Rang: ${ROLES_TIERS[next].name} (XP auf 0 gesetzt)`;
         break;
@@ -12448,6 +12592,8 @@ if (
     userId,
     "tx_" + userId,
     "inv_" + userId,
+    "invlog_" + userId,
+    "xplog_" + userId,
   ])
 ) {
   parts.push("Konto, Transaktionen und Inventar");
