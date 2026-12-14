@@ -3136,19 +3136,6 @@ let lastLogSignature = "";
             const box = document.getElementById(`logs-container-${userId}`);
             if (box) box.scrollTop = 0;
         }
-        window.toggleUserLogsOld = (userId, btn) => {
-            const container = document.getElementById(`logs-container-${userId}`);
-            if (container) {
-                container.classList.toggle("open");
-                if (container.classList.contains("open")) {
-                    openedLogUsers.add(userId);
-                    btn.textContent = "Hide";
-                } else {
-                    openedLogUsers.delete(userId);
-                    btn.textContent = "Show";
-                }
-            }
-        };
     </script>
 </body>
 </html>
