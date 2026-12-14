@@ -4364,8 +4364,39 @@ function createTextCasinoContext(msg, args) {
     },
   };
 }
+function buildCasinoListEmbed(slash) {
+  const games = [
+    ["roulette", "`<Einsatz>` `<Wettart>`", "Setze auf Farben, Zahlen oder Bereiche"],
+    ["coinflip", "`<Einsatz>` `<Kopf/Zahl>`", "Setze auf das Ergebnis eines Münzwurfs"],
+    ["jackpot", "`<Einsatz>`", "Tritt dem globalen Pott bei"],
+    ["crash", "`<Einsatz>`", "Cashing out bevor die Rakete explodiert"],
+    ["highlow", "`<Einsatz>`", "Errate die nächste Karte"],
+    ["blackjack", "`<Einsatz>`", "Gewinne im Kartenspiel gegen den Dealer"],
+    ["slot", "`<Einsatz>`", "Drehe an der Slotmaschine"],
+  ];
+  const lines = games.map(function ([name, usage, description]) {
+    const label = slash ? `/${name}` : `!casino ${name}`;
+    return `**${label}** ${usage} - ${description}`;
+  });
+  return new EmbedBuilder()
+    .setTitle("Kekse Casino")
+    .setDescription(
+      "Hier sind alle Befehle, die du direkt im Chat eingeben kannst:\n\n" +
+        lines.join("\n"),
+    )
+    .setColor(EMBED_COLOR);
+}
 function runTextCasino(msg, args) {
   const name = args[1] ? args[1].toLowerCase() : "";
+  if (!name) {
+    if (msg.channelId !== config.channels.casino) {
+      return denyReply(
+        msg,
+        `Das Casino ist nur in <#${config.channels.casino}> nutzbar.`,
+      );
+    }
+    return msg.reply({ embeds: [buildCasinoListEmbed(false)] });
+  }
   const game = name === "hl" ? "highlow" : name;
   return runCasinoGame(game, createTextCasinoContext(msg, args));
 }
@@ -8772,18 +8803,6 @@ export async function initTickets(client) {
         `<@${interaction.user.id}> hat ${interaction.channel} geschlossen`,
       );
     }
-    if (interaction.commandName === "delete") {
-      if (!interaction.member.roles.cache.has(config.roles.admin)) {
-        return replyEphemeral(
-          interaction,
-          "Du hast keine Berechtigung diesen Befehl zu nutzen.",
-        );
-      }
-      await interaction.reply("Kanal wird gelöscht...");
-      setTimeout(function () {
-        interaction.channel.delete().catch(noop);
-      }, 3000);
-    }
   });
   client.on("messageCreate", async (msg) => {
     if (!msg.content.startsWith("!") || msg.author.bot) return;
@@ -8809,10 +8828,6 @@ export async function initTickets(client) {
       });
       await closeTicket(currentChannel, user);
       console.log(`<@${user.id}> hat ${currentChannel} geschlossen`);
-    }
-    if (cmd === "delete" && msg.member.roles.cache.has(config.roles.admin)) {
-      await msg.reply("Kanal wird gelöscht...");
-      setTimeout(() => msg.channel.delete().catch(noop), 3000);
     }
     if (cmd === "block" && msg.member.roles.cache.has(config.roles.team)) {
       const target = msg.mentions.users.first() || {
@@ -9218,8 +9233,8 @@ const getHelpData = {
         "`!bank create` (`/bank create`) - Eröffne ein neues Bankkonto\n" +
         "`!bank help` (`/bank help`) - Zeige Hilfe zum Bank-System\n" +
         "`!bank pay @User x` (`/bank pay`) - Überweise einem anderen Nutzer Kekse\n" +
-        "`!bank payall x` - Überweise jedem aktiven Konto x Kekse von deinem Konto\n" +
-        "`!bugreport <Beschreibung>` - Melde einen Fehler an einen Systemadministrator\n" +
+        "`!bank payall x` (`/bank payall`) - Überweise jedem aktiven Konto x Kekse von deinem Konto\n" +
+        "`!bugreport <Beschreibung>` (`/bugreport`) - Melde einen Fehler an einen Systemadministrator\n" +
         "`!casino` (`/casino`) - Zeige existierende Spiele im Casino\n" +
         "`!casino blackjack x` (`/blackjack`) - Starte ein Spiel Blackjack\n" +
         "`!casino coinflip x` (`/coinflip`) - Spiel Coinflip gegen das Haus\n" +
@@ -9232,13 +9247,14 @@ const getHelpData = {
         "`!leaderboard` (`/leaderboard`) - Zeigt die Top 5 der reichsten User\n" +
         "`!remind` (`/remind`) - Erstelle eine Erinnerung für dich\n" +
         "`!top` (`/top`) - Zeige serverweite Bestenliste im Counting\n" +
-        "`!coinflip @User x` - Fordert einen Spieler zu Coinflip heraus\n" +
-        "`!ssp @User x` - Fordert einen Spieler zu Schere-Stein-Papier heraus\n" +
+        "`!coinflip @User x` (`/mcoinflip`) - Fordert einen Spieler zu Coinflip heraus\n" +
+        "`!ssp @User x` (`/ssp`) - Fordert einen Spieler zu Schere-Stein-Papier heraus\n" +
         "`!steal` (`/steal`) - Klaue einmal täglich 1-100 Kekse von einem zufälligen Mitglied (ein Verkohlter Keks schützt davor)\n" +
-        "`!inventory` - Zeigt dein Inventar an und löst gekaufte Items ein\n" +
-        "`!trade @User` - Tausche Items und Kekse mit einem anderen Spieler\n" +
-        "`!daily` - Hole deine täglichen Kekse ab\n" +
-        "`!streak` - Zeigt deine Daily-Streak an",
+        "`!inventory` (`/inventory`) - Zeigt dein Inventar an und löst gekaufte Items ein\n" +
+        "`!trade @User` (`/trade`) - Tausche Items und Kekse mit einem anderen Spieler\n" +
+        "`!daily` (`/daily`) - Hole deine täglichen Kekse ab\n" +
+        "`!streak` (`/streak`) - Zeigt deine Daily-Streak an\n" +
+        "`!highscore` (`/highscore`) - Zeigt den Highscore im Counting",
       );
   },
   getChannelsEmbed: () => {
@@ -13518,11 +13534,6 @@ const commands = [
     .setContexts(0)
     .setIntegrationTypes(0),
   new SlashCommandBuilder()
-    .setName("delete")
-    .setDescription("Löscht den aktuellen Kanal")
-    .setContexts(0)
-    .setIntegrationTypes(0),
-  new SlashCommandBuilder()
     .setName("dashboard-verify")
     .setDescription("Bestätigt eine Dashboard-Anmeldung")
     .addStringOption((opt) =>
@@ -13860,16 +13871,16 @@ async function handleSlashCommand(interaction) {
   }
   if (commandName === "ping") {
     if (!member.roles.cache.has(config.roles.team)) {
-      return replyEphemeral(interaction, "Keine Berechtigung.");
+      return replyEphemeral(interaction, "Du hast keine Berechtigung diese Funktion zu nutzen.");
     }
     const start = Date.now();
-    await replyEphemeral(interaction, "Pinging...");
+    await replyEphemeral(interaction, ":ping_pong: Pinging...");
     const end = Date.now();
     const roundtrip = end - start;
     const wsPing = client.ws.ping;
     await interaction
       .editReply({
-        content: `**Pong!**\n- API-Latenz: \`${roundtrip}ms\`\n- WebSocket: \`${wsPing}ms\``,
+        content: `:ping_pong: **Pong!**\n- API-Latenz: \`${roundtrip}ms\`\n- WebSocket: \`${wsPing}ms\``,
       })
       .catch(noop);
     const logChannel = client.channels.cache.get(config.channels.logs);
@@ -14041,7 +14052,7 @@ async function handleSlashCommand(interaction) {
     console.log(
       `<@${user.id}> hat <@${targetUser.id}> von der Erstellung von Tickets ausgeschlossen`,
     );
-    await replyEphemeral(interaction, `<@${targetUser.id}> wurde für ${days} Tage gesperrt.`);
+    await replyEphemeral(interaction, `<@${targetUser.id}> für ${days} Tage gesperrt.`);
   }
   if (MODERATION_SLASH_COMMANDS.includes(commandName)) {
     return handleModerationSlash(interaction);
@@ -14059,42 +14070,20 @@ async function handleSlashCommand(interaction) {
     countingData.currentNumber = newNum;
     countingData.direction = newNum < 0 ? -1 : 1;
     await saveCounting();
-    const logChannel = client.channels.cache.get(config.channels.logs);
-    if (logChannel) {
-      const logEmbed = new EmbedBuilder()
-        .setColor(EMBED_COLOR)
-        .setAuthor({
-          name: user.username,
-          iconURL: user.displayAvatarURL({ size: 512 }),
-        })
-        .setDescription(
-          `**Aktion:** \`Counting Reset (Admin)\`\nDie Zahl wurde manuell auf **${newNum}** gesetzt.`,
-        )
-        .setFooter({ text: "Kekse Bot | Counting System" })
-        .setTimestamp();
-      await logChannel.send({ embeds: [logEmbed] }).catch(noop);
-    }
-    await replyEphemeral(interaction, ` Die nächste Zahl wurde auf **${newNum}** gesetzt.`);
+    await sendActionLog(
+      user,
+      "Counting System",
+      "Counting Reset",
+      `Die Zahl wurde auf **${newNum}** gesetzt.`,
+    );
+    await replyEphemeral(interaction, `Die nächste Zahl wurde auf **${newNum}** gesetzt.`);
     console.log(`<@${user.id}> hat die Zahl im Counting auf ${newNum} gesetzt`);
   }
   if (commandName === "casino") {
     if (channelId !== config.channels.casino) {
       return replyEphemeral(interaction, `Das Casino ist nur in <#${config.channels.casino}> nutzbar.`);
     }
-    const listEmbed = new EmbedBuilder()
-      .setTitle("Kekse Casino")
-      .setDescription(
-        "Hier sind alle Befehle, die du direkt im Chat eingeben kannst:\n\n" +
-        "**/roulette** `<Einsatz>` `<Wettart>` - Setze auf Farben, Zahlen oder Bereiche\n" +
-        "**/coinflip** `<Einsatz>` `<Kopf/Zahl>` - Setze auf das Ergebnis eines Münzwurfs\n" +
-        "**/jackpot** `<Einsatz>` - Tritt dem globalen Pott bei\n" +
-        "**/crash** `<Einsatz>` - Cashing out bevor die Rakete explodiert\n" +
-        "**/highlow** `<Einsatz>` - Errate die nächste Karte\n" +
-        "**/blackjack** `<Einsatz>` - Gewinne im Kartenspiel gegen den Dealer\n" +
-        "**/slot** `<Einsatz>` - Drehe an der Slotmaschine",
-      )
-      .setColor(EMBED_COLOR);
-    return interaction.reply({ embeds: [listEmbed] });
+    return interaction.reply({ embeds: [buildCasinoListEmbed(true)] });
   }
   if (CASINO_GAMES.includes(commandName)) {
     return runSlashCasino(interaction);
@@ -14123,49 +14112,30 @@ async function handleSlashCommand(interaction) {
       const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId(`open_bank_modal_${user.id}`)
-          .setLabel("Registrierungsformular öffnen")
+          .setLabel("Konto erstellen")
           .setStyle(ButtonStyle.Primary),
       );
+      console.log(`<@${user.id}> hat eine Konto-Erstellung gestartet`);
       return interaction.reply({
         content:
-          "Klicke auf den Button unten, um dein Konto zu erstellen. Dieser Button funktioniert nur für dich.",
+          "Klicke auf den Button unten, um dein Konto zu erstellen. Dieser Button ist nur von dir Nutzbar.",
         components: [row],
         flags: [MessageFlags.Ephemeral],
       });
-      console.log(`<@${user.id}> hat eine Konto-Erstellung gestartet`);
     }
     if (subCommand === "help") {
-      const helpEmbed = new EmbedBuilder()
-        .setTitle("Bank-System Hilfe")
-        .setColor(EMBED_COLOR)
-        .setDescription("Hier findest du alle verfügbaren Befehle:")
-        .addFields(
-          {
-            name: "`/bank create`",
-            value:
-              "Erstellt dein persönliches Bankkonto (Erfordert Minecraft-Namen).",
-          },
-          {
-            name: "`/bank status`",
-            value: "Zeigt dir deinen aktuellen Kontostand (Privat für dich).",
-          },
-          {
-            name: "`/bank pay`",
-            value: "Überträgt Kekse sicher auf das Konto eines Mitspielers.",
-          },
-        );
+      console.log(`<@${user.id}> hat die "bank help"-Funktion genutzt`);
       return interaction.reply({
-        embeds: [helpEmbed],
+        embeds: [buildBankHelpEmbed(true)],
         flags: [MessageFlags.Ephemeral],
       });
-      console.log(`<@${user.id}> hat die "bank help"-Funktion genutzt`);
     }
     if (subCommand === "pay") {
       const targetUser = options.getUser("nutzer");
       const amount = options.getInteger("anzahl");
       const userData = await getEcoData(user.id);
       if (userData.blocked) {
-        return replyEphemeral(interaction, "Dein Konto ist gesperrt. Bitte wende dich an den Support.");
+        return replyEphemeral(interaction, ACCOUNT_BLOCKED_TEXT);
       }
       if (amount <= 0) {
         return replyEphemeral(interaction, "Bitte gib eine gültige Anzahl an Keksen an.");
@@ -14174,7 +14144,7 @@ async function handleSlashCommand(interaction) {
         return replyEphemeral(interaction, "Du kannst dir selbst keine Kekse überweisen.");
       }
       if (amount > (userData.balance || 0)) {
-        return replyEphemeral(interaction, "Du hast nicht genug Kekse für diese Überweisung.");
+        return replyEphemeral(interaction, "Du hast nicht genug Kekse.");
       }
       const targetData = await getEcoData(targetUser.id);
       if (!targetData || !targetData.username || targetData.blocked) {
@@ -14228,13 +14198,9 @@ async function handleSlashCommand(interaction) {
       return;
     }
     if (subCommand === "status") {
-      if (!hasEcoRole) {
-        return replyEphemeral(interaction, "Du hast noch kein Konto. Nutze `/bank create`, um dich zu registrieren.");
-      }
+      const accountError = await getAccountError(member);
+      if (accountError) return replyEphemeral(interaction, accountError);
       const userData = await getEcoData(user.id);
-      if (userData.blocked) {
-        return replyEphemeral(interaction, "Dein Konto ist aktuell gesperrt. Bitte wende dich an den Support.");
-      }
       await user
         .send({
           content: `Dein aktueller Kontostand beträgt: **${userData.balance || 0} Kekse**`,
@@ -14262,7 +14228,7 @@ async function handleSlashCommand(interaction) {
     await setRData("reminders", reminderData);
     console.log(`<@${user.id}> hat einen Reminder für sich gestartet`);
     await interaction.reply({
-      content: `Ich werde dich in **${timeStr}** an folgendes erinnern: ${reason}`,
+      content: `Ich werde dich in **${timeStr}** erinnern.`,
       ephemeral: false,
       allowedMentions: { parse: [] },
     });
