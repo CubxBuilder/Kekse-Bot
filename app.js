@@ -6986,6 +6986,44 @@ async function buildPool(guild, participants) {
   }
   return pool;
 }
+function getBonusTickets(member) {
+  const bonus = [config.roles.booster, config.roles.giveawayDouble].filter(
+    function (roleId) {
+      return member.roles.cache.has(roleId);
+    },
+  ).length;
+  return bonus === 2 ? 4 : bonus === 1 ? 2 : 1;
+}
+function computeTickets(guild, participants) {
+  const stored = new Map();
+  for (const id of participants || [])
+    stored.set(id, (stored.get(id) || 0) + 1);
+  const result = new Map();
+  for (const [userId, storedTickets] of stored) {
+    const member = guild.members.cache.get(userId);
+    if (!member) continue;
+    result.set(userId, {
+      member,
+      tickets: Math.max(storedTickets, getBonusTickets(member)),
+      usedDouble: member.roles.cache.has(config.roles.giveawayDouble),
+    });
+  }
+  return result;
+}
+function buildJoinReply(tickets) {
+  let text = "Du hast das Giveaway erfolgreich betreten!";
+  if (tickets === 2) {
+    text +=
+      " (Deine Rolle gibt dir eine **doppelte Chance**, sie wird bei der Auslosung gewertet.)";
+  } else if (tickets === 4) {
+    text +=
+      " (Mit beiden Rollen hast du eine **4-fache Chance**, sie wird bei der Auslosung gewertet.)";
+  } else {
+    text +=
+      " Eine Chance-Rolle kannst du auch nach dem Beitritt noch einlösen, sie zählt bei der Auslosung.";
+  }
+  return text;
+}
 function pickWinners(pool, count, excluded) {
   const winners = [];
   const shuffled = shuffle(pool);
@@ -7007,6 +7045,13 @@ function updateActiveGiveaways(mutator) {
   giveawayQueue = run.catch(noop);
   return run;
 }
+function removeActiveGiveaway(msgId) {
+  return updateActiveGiveaways(function (all) {
+    delete all[msgId];
+  });
+}
+const endingGiveaways = new Set();
+const giveawayFailures = new Map();
 export async function initGiveaway(client) {
   function sendKekseLog(action, user, details) {
     return sendActionLog(user, "Giveaway System", action, details);
@@ -7014,20 +7059,15 @@ export async function initGiveaway(client) {
   async function checkGiveaways() {
     const peek = (await getGivData("activeGiveaways")) || {};
     const now = Date.now();
-    const anyDue = Object.values(peek).some(function (data) {
-      return now >= data.endTime;
-    });
-    if (!anyDue) return;
-    const due = await updateActiveGiveaways(function (all) {
-      const list = [];
-      for (const [msgId, data] of Object.entries(all)) {
-        if (Date.now() < data.endTime) continue;
-        list.push([msgId, data]);
-        delete all[msgId];
-      }
-      return list;
+    const due = Object.entries(peek).filter(function ([msgId, data]) {
+      return (
+        now >= data.endTime &&
+        !endingGiveaways.has(msgId) &&
+        (giveawayFailures.get(msgId) || 0) < 5
+      );
     });
     for (const [msgId, data] of due) {
+      endingGiveaways.add(msgId);
       try {
         const channel = await client.channels
           .fetch(data.channelId)
@@ -7035,9 +7075,32 @@ export async function initGiveaway(client) {
         const msg = channel
           ? await channel.messages.fetch(msgId).catch(returnNull)
           : null;
-        if (msg) await endGiveaway(client, msg, data, sendKekseLog);
+        if (!msg) {
+          const misses = (giveawayFailures.get(msgId) || 0) + 1;
+          giveawayFailures.set(msgId, misses);
+          if (misses >= 3) {
+            await removeActiveGiveaway(msgId);
+            giveawayFailures.delete(msgId);
+            console.error(
+              `Giveaway ${msgId} wurde entfernt, weil die Nachricht nicht mehr existiert.`,
+            );
+          }
+          continue;
+        }
+        await endGiveaway(client, msg, data, sendKekseLog);
+        await removeActiveGiveaway(msgId);
+        giveawayFailures.delete(msgId);
       } catch (error) {
         console.error(`Giveaway ${msgId} konnte nicht beendet werden:`, error);
+        const ended = (await getGivData("endedGiveaways")) || {};
+        if (ended[msgId]) {
+          await removeActiveGiveaway(msgId);
+          giveawayFailures.delete(msgId);
+        } else {
+          giveawayFailures.set(msgId, (giveawayFailures.get(msgId) || 0) + 1);
+        }
+      } finally {
+        endingGiveaways.delete(msgId);
       }
     }
   }
@@ -7159,7 +7222,7 @@ export async function initGiveaway(client) {
       return;
     const giveaways = (await getGivData("activeGiveaways")) || {};
     const data = giveaways[interaction.message.id];
-    if (!data) {
+    if (!data || Date.now() >= data.endTime) {
       console.log(
         `Reply ${interaction.user.username}: Dieses Giveaway ist nicht mehr aktiv.`,
       );
@@ -7216,13 +7279,7 @@ export async function initGiveaway(client) {
         `<@${interaction.user.id}> hat versucht am Giveaway für "${data.price}" teilzunehmen.`,
       );
       await addXP(interaction.user.id, 10, client, "Giveaway Teilnahme");
-      let replyText = "Du hast das Giveaway erfolgreich betreten!";
-      if (totalTickets === 2) {
-        replyText += " (Inklusive **doppelter Chance** durch deine Rolle!)";
-      } else if (totalTickets === 4) {
-        replyText +=
-          " (Inklusive **4-facher Chance**, da du beide Rollen besitzt!)";
-      }
+      const replyText = buildJoinReply(totalTickets);
       return interaction
         .reply({ content: replyText, flags: [MessageFlags.Ephemeral] })
         .catch(noop);
@@ -7234,8 +7291,8 @@ export async function initGiveaway(client) {
       for (const id of linkedAccounts) {
         if (current.participants.includes(id)) return null;
       }
-      for (let i = 0; i < totalTickets; i++)
-        current.participants.push(interaction.user.id);
+      if (Date.now() >= current.endTime) return null;
+      current.participants.push(interaction.user.id);
       return current;
     });
     if (!joined) {
@@ -7251,13 +7308,7 @@ export async function initGiveaway(client) {
       })
       .catch(noop);
     await addXP(interaction.user.id, 10, client, "Giveaway Teilnahme");
-    let replyText = "Du hast das Giveaway erfolgreich betreten!";
-    if (totalTickets === 2) {
-      replyText += " (Inklusive **doppelter Chance** durch deine Rolle!)";
-    } else if (totalTickets === 4) {
-      replyText +=
-        " (Inklusive **4-facher Chance**, da du beide Rollen besitzt!)";
-    }
+    const replyText = buildJoinReply(totalTickets);
     sendKekseLog(
       "Giveaway Teilnahme",
       interaction.user,
@@ -7272,7 +7323,21 @@ export async function initGiveaway(client) {
 async function endGiveaway(client, msg, data, logFunc) {
   const guild = msg.guild;
   const participants = data.participants || [];
-  const rafflePool = await buildPool(guild, participants);
+  const ticketMap = computeTickets(guild, participants);
+  const rafflePool = [];
+  for (const [userId, info] of ticketMap) {
+    for (let i = 0; i < info.tickets; i++) rafflePool.push(userId);
+  }
+  const finalParticipants = [];
+  for (const userId of new Set(participants)) {
+    const info = ticketMap.get(userId);
+    const count = info
+      ? info.tickets
+      : participants.filter(function (id) {
+          return id === userId;
+        }).length;
+    for (let i = 0; i < count; i++) finalParticipants.push(userId);
+  }
   const winners = pickWinners(rafflePool, data.winnerCount, []);
   const winnerMentions = winners.length
     ? winners
@@ -7300,18 +7365,13 @@ async function endGiveaway(client, msg, data, logFunc) {
     hostId: data.hostId,
     endTime: data.endTime,
     winnerCount: data.winnerCount,
-    participants: participants,
+    participants: finalParticipants,
     winners: winners,
   };
   await setGivData("endedGiveaways", ended);
-  const uniqueParticipants = [...new Set(participants)];
-  for (const userId of uniqueParticipants) {
-    const member = await guild.members.fetch(userId).catch(returnNull);
-    if (member && member.roles.cache.has(config.roles.giveawayDouble)) {
-      await member.roles
-        .remove(config.roles.giveawayDouble)
-        .catch(noop);
-    }
+  for (const info of ticketMap.values()) {
+    if (!info.usedDouble) continue;
+    await info.member.roles.remove(config.roles.giveawayDouble).catch(noop);
   }
   const host = await client.users.fetch(data.hostId).catch(function () {
     return client.user;
@@ -7330,8 +7390,8 @@ async function endGiveaway(client, msg, data, logFunc) {
       prize: data.price,
       host: data.hostId,
       winners: winners,
-      total_participants: participants.length,
-      participant_list: participants,
+      total_participants: finalParticipants.length,
+      participant_list: finalParticipants,
     };
     const buffer = Buffer.from(JSON.stringify(report, null, 2), "utf-8");
     const attachment = new AttachmentBuilder(buffer, {
