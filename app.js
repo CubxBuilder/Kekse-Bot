@@ -9954,6 +9954,8 @@ const ACTION_MIN_LEVEL = {
   kick: 1,
   ban: 1,
   unban: 1,
+  "set-mc-name": 1,
+  "change-user-id": 1,
   "promote-user": 2,
   "demote-user": 2,
   "clan-kick": 2,
@@ -10098,6 +10100,7 @@ async function buildUserDatabase(guild) {
       inventories[doc.key.replace("inv_", "")] = normalizeInventory(doc.value);
   }
   const expirations = (await dbGet("shop", "expirations", true)) || {};
+  const altNetworks = (await getSaData("alt_networks")) || {};
   const xpMap = new Map(xpDocs.map((d) => [d.key, d.value || {}]));
   const modData = await getMData("moderation");
   const warnsMap = modData.warns || {};
@@ -10147,6 +10150,7 @@ async function buildUserDatabase(guild) {
       accountActive: hasAccount && !eco.blocked,
       warns: warnsMap[id] || [],
       activeItems: getActiveItems(member, id, expirations),
+      altIds: altNetworks[id] || [],
     });
   }
   return { users, txLogs, invLogs, xpLogs, inventories };
@@ -10860,9 +10864,221 @@ app.post(
     }
   },
 );
+async function changeUserId(oldId, newId, guild) {
+  if (!/^\d{17,20}$/.test(newId)) throw new Error("Ungültige neue Discord-ID.");
+  if (newId === oldId) {
+    throw new Error("Die neue ID ist identisch mit der alten ID.");
+  }
+  const newUser = await client.users.fetch(newId).catch(returnNull);
+  if (!newUser) throw new Error("Zu dieser ID gibt es keinen Discord-Account.");
+  if (newUser.bot) throw new Error("Die neue ID gehört zu einem Bot.");
+  const first = oldId < newId ? oldId : newId;
+  const second = oldId < newId ? newId : oldId;
+  return withUserLock(first, function () {
+    return withUserLock(second, function () {
+      return moveUserData(oldId, newUser, guild);
+    });
+  });
+}
+async function moveUserData(oldId, newUser, guild) {
+  const newId = newUser.id;
+  const Storage = mongoose.model("BotStorage");
+  const logPrefixes = ["tx_", "invlog_", "xplog_"];
+  const accountValue = await dbGet("economy", oldId, true);
+  const inventoryValue = await dbGet("economy", "inv_" + oldId, true);
+  const xpValue = await dbGet("xp", oldId, true);
+  const logDocs = {};
+  for (const prefix of logPrefixes) {
+    logDocs[prefix] = await Storage.findOne({
+      namespace: "economy",
+      key: prefix + oldId,
+    }).lean();
+  }
+  const conflicts = new Set();
+  if (await dbGet("economy", newId, true)) conflicts.add("Konto");
+  if (await dbGet("economy", "inv_" + newId, true)) conflicts.add("Inventar");
+  if (await dbGet("xp", newId, true)) conflicts.add("XP und Rang");
+  for (const prefix of logPrefixes) {
+    const exists = await Storage.exists({
+      namespace: "economy",
+      key: prefix + newId,
+    });
+    if (exists) conflicts.add("Logs");
+  }
+  if (newId in (countingData.scoreboard || {})) conflicts.add("Counting-Stand");
+  const networks = (await getSaData("alt_networks")) || {};
+  if (networks[newId]) conflicts.add("Zweitaccount-Verknüpfungen");
+  const modData = await getMData("moderation");
+  if (modData.warns && modData.warns[newId]) conflicts.add("Verwarnungen");
+  if (conflicts.size) {
+    throw new Error(
+      `Die neue ID hat bereits Daten (${[...conflicts].join(", ")}). Bitte zuerst mit "Alle Daten löschen" entfernen.`,
+    );
+  }
+  const moved = [];
+  const copied = [];
+  try {
+    if (accountValue) {
+      const copy = JSON.parse(JSON.stringify(accountValue));
+      copy.userId = newId;
+      copy.username = newUser.username;
+      await dbSet("economy", newId, copy);
+      copied.push(["db", "economy", newId]);
+      moved.push("Konto");
+    }
+    if (inventoryValue) {
+      await dbSet(
+        "economy",
+        "inv_" + newId,
+        JSON.parse(JSON.stringify(inventoryValue)),
+      );
+      copied.push(["db", "economy", "inv_" + newId]);
+      moved.push("Inventar");
+    }
+    if (xpValue) {
+      await dbSet("xp", newId, JSON.parse(JSON.stringify(xpValue)));
+      copied.push(["db", "xp", newId]);
+      moved.push("XP und Rang");
+    }
+    let logsMoved = false;
+    for (const prefix of logPrefixes) {
+      const doc = logDocs[prefix];
+      if (!doc || !doc.value) continue;
+      await Storage.updateOne(
+        { namespace: "economy", key: prefix + newId },
+        { $set: { value: doc.value } },
+        { upsert: true },
+      );
+      copied.push(["mongo", "economy", prefix + newId]);
+      logsMoved = true;
+    }
+    if (logsMoved) moved.push("Logs");
+  } catch (error) {
+    for (const [kind, namespace, key] of copied) {
+      if (kind === "db") await dbDelete(namespace, [key]).catch(noop);
+      else await Storage.deleteOne({ namespace, key }).catch(noop);
+    }
+    throw error;
+  }
+  await dbDelete("economy", [oldId, "inv_" + oldId]);
+  await dbDelete("xp", [oldId]);
+  await Storage.deleteMany({
+    namespace: "economy",
+    key: {
+      $in: logPrefixes.map(function (prefix) {
+        return prefix + oldId;
+      }),
+    },
+  });
+  let kingChanged = false;
+  const countingMoved = await withCountingLock(async function () {
+    const board = countingData.scoreboard || {};
+    const claimed = countingData.milestonesClaimed || {};
+    let changed = false;
+    if (oldId in board) {
+      board[newId] = board[oldId];
+      delete board[oldId];
+      changed = true;
+    }
+    for (const key of Object.keys(claimed)) {
+      if (!key.startsWith(oldId + "_")) continue;
+      claimed[newId + key.slice(oldId.length)] = claimed[key];
+      delete claimed[key];
+      changed = true;
+    }
+    if (countingData.highscoreBy === oldId) {
+      countingData.highscoreBy = newId;
+      changed = true;
+    }
+    if (countingData.lastUserId === oldId) {
+      countingData.lastUserId = newId;
+      changed = true;
+    }
+    if (!changed) return false;
+    const wasKing = kingId === oldId;
+    recalcKing();
+    kingChanged = wasKing && kingId === newId;
+    await saveCounting();
+    return true;
+  });
+  if (countingMoved) moved.push("Counting-Stand");
+  let altChanged = false;
+  if (networks[oldId]) {
+    networks[newId] = networks[oldId];
+    delete networks[oldId];
+    altChanged = true;
+  }
+  for (const [id, list] of Object.entries(networks)) {
+    if (!Array.isArray(list) || !list.includes(oldId)) continue;
+    networks[id] = list.map(function (uid) {
+      return uid === oldId ? newId : uid;
+    });
+    altChanged = true;
+  }
+  if (altChanged) {
+    await setSaData("alt_networks", networks);
+    moved.push("Zweitaccount-Verknüpfungen");
+  }
+  if (modData.warns && modData.warns[oldId]) {
+    modData.warns[newId] = modData.warns[oldId];
+    delete modData.warns[oldId];
+    await setMData("moderation", modData);
+    moved.push("Verwarnungen");
+  }
+  const expirationsMoved = await updateShopExpirations(function (data) {
+    let changed = false;
+    for (const [key, entry] of Object.entries(data)) {
+      if (entry.userId !== oldId) continue;
+      delete data[key];
+      data[newId + key.slice(oldId.length)] = { ...entry, userId: newId };
+      changed = true;
+    }
+    return changed;
+  });
+  if (expirationsMoved) moved.push("Shop-Ablaufdaten");
+  const reminderData = (await getRData("reminders")) || { reminders: [] };
+  let remindersChanged = false;
+  for (const reminder of Array.isArray(reminderData.reminders)
+    ? reminderData.reminders
+    : []) {
+    if (reminder.userId === oldId) {
+      reminder.userId = newId;
+      remindersChanged = true;
+    }
+  }
+  if (remindersChanged) {
+    await setRData("reminders", reminderData);
+    moved.push("Erinnerungen");
+  }
+  const blocked = (await getTickData("blocked_users")) || {};
+  if (blocked[oldId]) {
+    blocked[newId] = blocked[oldId];
+    delete blocked[oldId];
+    await setTickData("blocked_users", blocked);
+    moved.push("Ticket-Sperre");
+  }
+  const newMember = await guild.members.fetch(newId).catch(returnNull);
+  if (newMember) {
+    if (accountValue) {
+      await newMember.roles.add(config.roles.economy).catch(noop);
+    }
+    if (xpValue) {
+      const tier = Math.min(xpValue.rang || 0, ROLES_TIERS.length - 1);
+      await applyTierRole(newId, tier, client).catch(noop);
+    }
+    if (kingChanged) {
+      await newMember.roles.add(config.roles.countingKing).catch(noop);
+    }
+  }
+  statsCache.time = 0;
+  const roleNote = newMember
+    ? ""
+    : " Der neue Account ist nicht auf dem Server, die Rollen müssen nach dem Beitritt vergeben werden.";
+  return `<@${oldId}> → <@${newId}> (verschoben: ${moved.length ? moved.join(", ") : "keine Daten"}).${roleNote}`;
+}
 async function usersActionHandler(req, res) {
   try {
-    const { userId, action, amount, reason, duration, index } =
+    const { userId, action, amount, reason, duration, index, value, newUserId } =
       req.body || {};
     const level = req.dashboardUser.level;
     if (!level) return res.status(401).json({ error: "Ungültiger Token" });
@@ -10901,6 +11117,8 @@ if (
     "unban",
     "warn",
     "unwarn",
+    "set-mc-name",
+    "change-user-id",
   ].includes(action)
 ) {
   const actorRank = DASHBOARD_RANKS[level] || 0;
@@ -10993,6 +11211,29 @@ case "purge-data":
   info = await purgeUserData(userId, { guild, member });
   statsCache.time = 0;
   break;
+      case "set-mc-name": {
+        const d = await needAccount();
+        const newName = String(value || "").trim();
+        if (newName.length < 3 || newName.length > 32) {
+          fail("Der Minecraft-Name muss 3 bis 32 Zeichen lang sein.");
+        }
+        const oldName = d.mcUsername || "nicht gesetzt";
+        if (newName === d.mcUsername) fail("Der Name ist bereits so gesetzt.");
+        d.mcUsername = newName;
+        await setEcoData(userId, d);
+        await logTransaction(
+          userId,
+          0,
+          "neutral",
+          `Minecraft-Name geändert (${oldName} → ${newName})`,
+        );
+        info = `${oldName} → ${newName}`;
+        break;
+      }
+      case "change-user-id": {
+        info = await changeUserId(userId, String(newUserId || "").trim(), guild);
+        break;
+      }
       case "toggle-block": {
         const d = await needAccount();
         d.blocked = !d.blocked;
@@ -11404,6 +11645,26 @@ async function logDashboardAction(actor, action, userId, data) {
       const verb = action === "clan-kick" ? "kick" : action.split("-")[0];
       console.log(`${by} hat "!member ${verb}" für ${target} genutzt (${info})`);
       return;
+    }
+    if (action === "set-mc-name") {
+      console.log(
+        `${by} hat den Minecraft-Namen von ${target} geändert (${info}).`,
+      );
+      return sendActionLog(
+        identity.user,
+        "Bank System",
+        "Minecraft-Name geändert",
+        `**Konto von:** ${target}\n**Änderung:** ${info}`,
+      );
+    }
+    if (action === "change-user-id") {
+      console.log(`${by} hat die Discord-ID von ${target} geändert (${info}).`);
+      return sendActionLog(
+        identity.user,
+        "Moderation System",
+        "Discord-ID geändert",
+        `**Alte ID:** ${target}\n**Info:** ${info}`,
+      );
     }
     if (action === "purge-data") {
       console.log(`${by} hat alle Daten von ${target} gelöscht (${info}).`);
