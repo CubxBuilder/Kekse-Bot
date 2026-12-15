@@ -1488,6 +1488,8 @@
             kick: 1,
             ban: 1,
             unban: 1,
+            "set-mc-name": 1,
+            "change-user-id": 1,
             "promote-user": 2,
             "demote-user": 2,
             "clan-kick": 2,
@@ -2621,6 +2623,18 @@ let lastLogSignature = "";
         function inventoryName(type) {
             return INVENTORY_NAMES[type] || type;
         }
+        function altNames(u) {
+            const ids = u.altIds || [];
+            if (!ids.length) return "Keine";
+            return ids
+                .map(function (id) {
+                    const alt = rawUsersCache.find(function (x) {
+                        return x.userId === id;
+                    });
+                    return alt ? `${alt.displayName} (@${alt.username})` : id;
+                })
+                .join(", ");
+        }
         function logColor(type) {
             if (type === "plus") return "#4ade80";
             if (type === "minus") return "#f87171";
@@ -2713,6 +2727,7 @@ let lastLogSignature = "";
                         : badge("Konto gesperrt", "#f87171"),
             );
             if (!u.inGuild) b.push(badge("Nicht auf Server", "#888"));
+            if ((u.altIds || []).length) b.push(badge("Zweitaccount", "#9b59b6"));
             if (u.banned) b.push(badge("Gebannt", "#f87171"));
             if (u.timeoutUntil && u.timeoutUntil > Date.now())
                 b.push(badge("Timeout", "#fbbf24"));
@@ -2731,56 +2746,6 @@ let lastLogSignature = "";
                     <div id="logs-container-${u.userId}" class="tx-container ${openKind ? "open" : ""}" style="margin-top:5px;">${logHtml}</div>
                 </td>
                 <td data-label="Aktionen" style="padding:8px;"><button class="act-btn" onclick="openUserModal('${u.userId}')">Verwalten</button></td>`;
-        }
-        function userRowHtmlOld(u) {
-            const logs = (rawTxLogsCache[u.userId] || []);
-            const isOpen = openedLogUsers.has(u.userId);
-            const logHtml = logs.length
-                ? logs
-                    .map((l) => {
-                        const color =
-                            l.type === "plus"
-                                ? "#4ade80"
-                                : l.type === "minus"
-                                    ? "#f87171"
-                                    : "#888888";
-                        const prefix =
-                            l.type === "plus" ? "+" : l.type === "minus" ? "-" : "";
-                        return `<div style="font-size:0.75rem; border-bottom:1px solid #1a1a1a; padding:2px 0; white-space:nowrap;">
-						<span style="color:${color}; font-weight:bold;">${prefix}${l.amount}</span>
-						<span style="color:var(--text-secondary); margin-left:5px;">${escapeHTML(l.description)}</span>
-						<span style="color:var(--text-muted); float:right; margin-left:10px;">${new Date(l.timestamp).toLocaleString("de-DE")}</span>
-					</div>`;
-                    })
-                    .join("")
-                : `<div style="color:var(--text-muted); font-size:0.75rem;">Keine Transaktionen</div>`;
-            const b = [];
-            b.push(
-                !u.hasAccount
-                    ? badge("Kein Konto", "#888")
-                    : u.accountActive
-                        ? badge("Konto aktiv", "#4ade80")
-                        : badge("Konto gesperrt", "#f87171"),
-            );
-            if (!u.inGuild) b.push(badge("Nicht auf Server", "#888"));
-            if (u.banned) b.push(badge("Gebannt", "#f87171"));
-            if (u.timeoutUntil && u.timeoutUntil > Date.now())
-                b.push(badge("Timeout", "#fbbf24"));
-            if (u.warns.length)
-                b.push(badge(`${u.warns.length} Warn(s)`, "#fbbf24"));
-            return `
-				<td data-label="Nutzer" style="padding:8px;"><strong>${escapeHTML(u.displayName)}</strong><br><span style="font-size:0.72rem; color:var(--text-secondary);">@${escapeHTML(u.username)}</span><br><span style="font-size:0.68rem; color:var(--text-muted);">${u.userId}</span></td>
-				<td data-label="Minecraft" style="padding:8px;">${escapeHTML(u.mcUsername || "—")}</td>
-				<td data-label="Server-Rang" style="padding:8px;">${escapeHTML(u.rank)}</td>
-				<td data-label="Rang-System" style="padding:8px;">${escapeHTML(u.tierName)}</td>
-				<td data-label="XP" style="padding:8px;">${u.xp}/${u.xpNeeded}</td>
-				<td data-label="Kontostand" style="padding:8px; color:#4ade80; font-weight:bold;">${u.hasAccount ? u.balance + " Kekse" : "—"}</td>
-				<td data-label="Status" style="padding:8px;">${b.join("")}</td>
-				<td data-label="Logs" style="padding:8px;">
-					<button class="log-toggle-btn" onclick="toggleUserLogs('${u.userId}', this)">${isOpen ? "Hide" : "Show"}</button>
-					<div id="logs-container-${u.userId}" class="tx-container ${isOpen ? "open" : ""}" style="margin-top:5px;">${logHtml}</div>
-				</td>
-				<td data-label="Aktionen" style="padding:8px;"><button class="act-btn" onclick="openUserModal('${u.userId}')">Verwalten</button></td>`;
         }
         function syncRows(users) {
             const tbody = $("accounts-list");
@@ -2890,6 +2855,7 @@ let lastLogSignature = "";
                     u.hasAccount ? (u.accountActive ? "Ja" : "Nein (gesperrt)") : "—",
                 ],
                 ["Auf Server", u.inGuild ? "Ja" : "Nein"],
+                ["Zweitaccounts", altNames(u)],
                 [
                     "Gebannt",
                     u.banned
@@ -2922,6 +2888,7 @@ let lastLogSignature = "";
 					<div class="act-group"><h4>Server-Rang</h4><div class="act-row">${btn("promote-user", "Promote User")}${btn("demote-user", "Demote User")}${btn("clan-kick", "Clan Kick", "danger")}</div></div>
 					<div class="act-group"><h4>Rang-System &amp; XP (Admin*)</h4><div class="act-row">${btn("promote-rang", "Promote Rang")}${btn("demote-rang", "Demote Rang")}${btn("add-xp", "+ XP")}${btn("remove-xp", "− XP")}</div></div>
 					<div class="act-group"><h4>Konto</h4><div class="act-row">${btn("add-kekse", "+ Kekse")}${btn("remove-kekse", "− Kekse")}${btn("toggle-block", u.accountActive ? "Konto sperren" : "Konto entsperren")}</div></div>
+					<div class="act-group"><h4>Identität</h4><div class="act-row">${btn("set-mc-name", "Minecraft-Name ändern")}${btn("change-user-id", "Discord-ID ändern", "danger")}</div></div>
 					<div class="act-group"><h4>Daten (Admin)</h4><div class="act-row">${btn("purge-data", "Alle Daten löschen", "danger")}</div></div>
 					<div class="act-group"><h4>Moderation</h4><div class="act-row">${btn("warn", "Warn")}${btn("timeout", "Timeout")}${btn("untimeout", "Untimeout")}${btn("kick", "Kick", "danger")}${btn("ban", "Ban", "danger")}${btn("unban", "Unban")}</div></div>`;
         }
@@ -2954,6 +2921,25 @@ let lastLogSignature = "";
                 if (r === null) return;
                 payload.reason = r;
             }
+            if (action === "set-mc-name") {
+                const value = prompt(`Neuer Minecraft-Name für ${u.username}:\n(aktuell: ${u.mcUsername || "—"})`);
+                if (value === null) return;
+                const name = value.trim();
+                if (name.length < 3 || name.length > 32) return alert("Der Minecraft-Name muss 3 bis 32 Zeichen lang sein.");
+                if (!confirm(`Minecraft-Name wirklich ändern?\n\nUser: ${u.username}\nAlt: ${u.mcUsername || "—"}\nNeu: ${name}`)) return;
+                payload.value = name;
+            }
+            if (action === "change-user-id") {
+                const value = prompt(`Neue Discord-ID für ${u.username}\n(aktuell: ${u.userId}):`);
+                if (value === null) return;
+                const newId = value.trim();
+                if (!/^\d{17,20}$/.test(newId)) return alert("Ungültige Discord-ID.");
+                if (!confirm(`Discord-ID wirklich ändern?\n\nUser: ${u.username}\nAlte ID: ${u.userId}\nNeue ID: ${newId}\n\nKonto, Kekse, Inventar, XP/Rang, Logs, Counting-Stand, Zweitaccount-Verknüpfungen, Verwarnungen, Shop-Ablaufdaten und Erinnerungen werden auf die neue ID verschoben. Das lässt sich nicht automatisch rückgängig machen.`)) return;
+                const typed = prompt("Zur Bestätigung den Benutzernamen eingeben:");
+                if (typed === null) return;
+                if (typed.trim() !== u.username) return alert("Benutzername stimmt nicht überein.");
+                payload.newUserId = newId;
+            }
             if (
                 ["kick", "ban", "clan-kick"].includes(action) &&
                 !confirm(
@@ -2982,6 +2968,10 @@ let lastLogSignature = "";
                 const data = await res.json();
                 if (data.success) {
                     await fetchStats();
+                    if (action === "change-user-id") {
+                        closeUserModal();
+                        return;
+                    }
                     modalSig = "";
                     renderUserModal();
                 } else alert("Fehler: " + data.error);
