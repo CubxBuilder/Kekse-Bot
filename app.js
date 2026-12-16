@@ -5656,13 +5656,16 @@ export function search(client) {
         if (args[0]?.match(/^<@!?(\d+)>$/)) userId = args.shift().match(/\d+/)[0];
         const query = args.join(" ").trim();
         if (!query) return message.reply("Bitte gib einen Suchtext an.");
+        const status = await message.reply("Suche läuft ...");
         try {
             const channels = channelId
                 ? [await message.guild.channels.fetch(channelId)].filter(Boolean)
                 : [...message.guild.channels.cache.values()];
             const results = [];
-            for (const channel of channels) {
-                if (!channel.isTextBased() || !channel.messages) continue;
+            let searched = 0;
+            const searchable = channels.filter(channel => channel?.isTextBased() && channel.messages);
+            await status.edit(`Suche läuft ... (0/${searchable.length} Channels)`);
+            for (const channel of searchable) {
                 let lastMessageId = null;
                 while (true) {
                     const options = { limit: 100 };
@@ -5676,15 +5679,18 @@ export function search(client) {
                     lastMessageId = messages.last().id;
                     if (messages.size < 100) break;
                 }
+                searched++;
+                await status.edit(`Suche läuft ... (${searched}/${searchable.length} Channels) | ${results.length} Treffer`);
             }
-            if (results.length === 0) return message.reply("Keine passenden Nachrichten gefunden.");
+            if (results.length === 0) return status.edit("Keine passenden Nachrichten gefunden.");
+            await status.edit(`Suche abgeschlossen: ${results.length} Treffer.`);
             const output = results.join("\n");
             for (let i = 0; i < output.length; i += 1900) {
                 await message.channel.send(output.slice(i, i + 1900));
             }
         } catch (error) {
             console.error("Search error:", error);
-            message.reply("Bei der Suche ist ein Fehler aufgetreten.");
+            await status.edit("Bei der Suche ist ein Fehler aufgetreten.");
         }
     });
 }
