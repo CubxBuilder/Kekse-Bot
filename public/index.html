@@ -2839,16 +2839,19 @@ let lastLogSignature = "";
                 alert("Fehler bei der Kommunikation mit dem Server");
             }
         }
-		function addAltTo(mainId) {
-    		const value = prompt(`Discord-ID des Zweitaccounts für ${userLabel(mainId)}:`);
-    		if (value === null) return;
-    		const id = value.trim();
-    		if (!/^\d{17,20}$/.test(id)) {
-    		    alert("Ungültige Discord-ID.");
-  		        return;
-    		}
-    		altAction("alt-add", mainId, { value: id });
-		}
+function addAltTo(mainId) {
+    const value = prompt(`Discord-ID des Zweitaccounts für ${userLabel(mainId)}:`);
+    if (value === null) return;
+
+    const id = value.trim();
+
+    if (!/^\d{17,20}$/.test(id)) {
+        alert("Ungültige Discord-ID.");
+        return;
+    }
+
+    altAction("alt-add", mainId, { value: id });
+}
         function createAltLink() {
             const main = prompt("Discord-ID des HAUPTACCOUNTS:");
             if (main === null) return;
