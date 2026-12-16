@@ -1186,6 +1186,46 @@
             border-top: 1px solid rgba(255, 255, 255, 0.08);
             border-radius: 0;
         }
+        .pencil {
+            padding: 0 6px;
+            background: none;
+            border: none;
+            cursor: pointer;
+            color: var(--text-secondary);
+            font-size: 0.9rem;
+        }
+        .pencil:hover { color: var(--text-primary); }
+        .edit-box { display: flex; gap: 4px; align-items: center; }
+        .edit-box input {
+            width: 160px;
+            padding: 3px 6px;
+            background: var(--bg-input);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            color: white;
+            font-size: 0.8rem;
+        }
+        .alt-box, .alt-group { display: flex; flex-direction: column; gap: 6px; }
+        .alt-group {
+            padding: 10px;
+            background: var(--bg-elevated);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+        }
+        .alt-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 10px;
+            background: var(--bg-input);
+            border-radius: var(--radius-sm);
+            font-size: 0.8rem;
+            flex-wrap: wrap;
+        }
+        .alt-row .alt-name { flex: 1; min-width: 140px; }
+        #alt-accounts h3 { cursor: pointer; user-select: none; }
+        #alt-accounts.collapsed .archive-body { display: none; }
 </style>
 </head>
 <body>
@@ -1383,6 +1423,16 @@
                     <div id="acc-limit-note" style="color: var(--text-muted); font-size: 0.75rem"></div>
                 </div>
             </article>
+            <article id="alt-accounts" class="collapsed" style="grid-column: 1 / -1; flex-direction: column">
+                <h3 id="alt-toggle">Zweitaccounts</h3>
+                <div class="archive-body">
+                    <div style="display: flex; gap: 10px; margin-bottom: 10px; flex-wrap: wrap;">
+                        <input type="text" id="alt-search" placeholder="Nach Name oder ID suchen..." style="flex: 1; min-width: 200px; padding: 6px 12px; background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius-sm); color: white;" />
+                        <button class="act-btn" onclick="createAltLink()">+ Verknüpfung erstellen</button>
+                    </div>
+                    <div id="alt-list" style="display: flex; flex-direction: column; gap: 10px; overflow-y: auto; max-height: 520px;"></div>
+                </div>
+            </article>
             <article id="accounts-admin" style="grid-column: 1 / -1; flex-direction: column; display: none">
                 <h3>Dashboard Accounts</h3>
                 <div style="display: flex; justify-content: flex-end">
@@ -1490,6 +1540,9 @@
             unban: 1,
             "set-mc-name": 1,
             "change-user-id": 1,
+            "alt-add": 1,
+            "alt-detach": 1,
+            "alt-set-main": 1,
             "promote-user": 2,
             "demote-user": 2,
             "clan-kick": 2,
@@ -2623,17 +2676,207 @@ let lastLogSignature = "";
         function inventoryName(type) {
             return INVENTORY_NAMES[type] || type;
         }
+        let profileEdit = null;
+        let altSig = "";
+        function userLabel(id) {
+            const x = rawUsersCache.find(function (u) {
+                return u.userId === id;
+            });
+            return x ? `${x.displayName} (@${x.username})` : id;
+        }
         function altNames(u) {
             const ids = u.altIds || [];
             if (!ids.length) return "Keine";
-            return ids
-                .map(function (id) {
-                    const alt = rawUsersCache.find(function (x) {
-                        return x.userId === id;
-                    });
-                    return alt ? `${alt.displayName} (@${alt.username})` : id;
-                })
-                .join(", ");
+            if (u.altMain) return "Zweitaccount von " + userLabel(u.altMain);
+            if (u.altIsMain) return "Hauptaccount von " + ids.map(userLabel).join(", ");
+            return "Verknüpft (kein Hauptaccount): " + ids.map(userLabel).join(", ");
+        }
+        function altButton(label, onclick, cls) {
+            return `<button class="act-btn ${cls || ""}" ${can("alt-add") ? "" : "disabled"} onclick="${onclick}">${label}</button>`;
+        }
+        function altRow(id, role, buttons) {
+            return `<div class="alt-row"><span class="alt-name"><b>${escapeHTML(userLabel(id))}</b> <span style="color:var(--text-muted);">${role}</span></span><span class="act-row"><button class="act-btn" onclick="openUserModal('${id}')">Verwalten</button>${buttons || ""}</span></div>`;
+        }
+        function renderAltBox(u) {
+            const ids = u.altIds || [];
+            let head;
+            let rows = "";
+            let actions = "";
+            if (u.altMain) {
+                head = "Dieser Account ist ein Zweitaccount und teilt das Konto des Hauptaccounts.";
+                rows = altRow(u.altMain, "Hauptaccount");
+                actions = altButton("Vom Hauptaccount lösen", `altAction('alt-detach','${u.userId}')`);
+            } else if (u.altIsMain) {
+                head = "Dieser Account ist der Hauptaccount. Seine Zweitaccounts nutzen sein Konto.";
+                rows = ids
+                    .map(function (id) {
+                        return altRow(id, "Zweitaccount", altButton("Lösen", `altAction('alt-detach','${id}')`));
+                    })
+                    .join("");
+                actions = altButton("Zweitaccount hinzufügen", `addAltTo('${u.userId}')`) + altButton("Alle lösen", `altAction('alt-detach','${u.userId}')`, "danger");
+            } else if (ids.length) {
+                head = "Verknüpft, aber ohne Hauptaccount. Die Konten sind noch getrennt.";
+                rows = ids
+                    .map(function (id) {
+                        return altRow(id, "Verknüpft");
+                    })
+                    .join("");
+                actions = altButton("Als Hauptaccount festlegen", `altAction('alt-set-main','${u.userId}')`) + altButton("Verknüpfung lösen", `altAction('alt-detach','${u.userId}')`);
+            } else {
+                head = "Keine Verknüpfung mit Zweitaccounts.";
+                actions = altButton("Zweitaccount hinzufügen", `addAltTo('${u.userId}')`);
+            }
+            return `<div class="act-group"><h4>Zweitaccounts</h4><div class="alt-box"><div class="hint">${head}</div>${rows}<div class="act-row">${actions}</div></div></div>`;
+        }
+        function buildAltGroups() {
+            const byId = new Map(
+                rawUsersCache.map(function (u) {
+                    return [u.userId, u];
+                }),
+            );
+            const seen = new Set();
+            const groups = [];
+            for (const u of rawUsersCache) {
+                if (!(u.altIds || []).length && !u.altMain && !u.altIsMain) continue;
+                if (seen.has(u.userId)) continue;
+                const members = new Set();
+                const queue = [u.userId];
+                while (queue.length) {
+                    const id = queue.pop();
+                    if (members.has(id)) continue;
+                    members.add(id);
+                    const x = byId.get(id);
+                    if (!x) continue;
+                    for (const other of x.altIds || []) queue.push(other);
+                    if (x.altMain) queue.push(x.altMain);
+                }
+                members.forEach(function (id) {
+                    seen.add(id);
+                });
+                const list = [...members].map(function (id) {
+                    return byId.get(id) || { userId: id, username: id, displayName: id, balance: 0 };
+                });
+                groups.push({ main: list.find(function (x) { return x.altIsMain; }) || null, members: list });
+            }
+            return groups;
+        }
+        function renderAltOverview() {
+            const box = $("alt-list");
+            if (!box) return;
+            const query = ($("alt-search").value || "").toLowerCase().trim();
+            const groups = buildAltGroups().filter(function (g) {
+                if (!query) return true;
+                return g.members.some(function (m) {
+                    return m.userId.includes(query) || (m.username || "").toLowerCase().includes(query) || (m.displayName || "").toLowerCase().includes(query);
+                });
+            });
+            const html = groups.length
+                ? groups
+                    .map(function (g) {
+                        if (g.main) {
+                            const rows = g.members
+                                .filter(function (m) { return m.userId !== g.main.userId; })
+                                .map(function (m) {
+                                    return altRow(m.userId, "Zweitaccount", altButton("Lösen", `altAction('alt-detach','${m.userId}')`));
+                                })
+                                .join("");
+                            return `<div class="alt-group"><div class="hint">Gemeinsames Konto: <b>${g.main.hasAccount ? g.main.balance + " Kekse" : "noch keins"}</b></div>${altRow(g.main.userId, "Hauptaccount", altButton("Zweitaccount hinzufügen", `addAltTo('${g.main.userId}')`) + altButton("Alle lösen", `altAction('alt-detach','${g.main.userId}')`, "danger"))}${rows}</div>`;
+                        }
+                        const rows = g.members
+                            .map(function (m) {
+                                return altRow(m.userId, "Verknüpft", altButton("Als Hauptaccount festlegen", `altAction('alt-set-main','${m.userId}')`));
+                            })
+                            .join("");
+                        return `<div class="alt-group"><div class="hint">Verknüpft ohne Hauptaccount. Die Konten sind noch getrennt.</div>${rows}</div>`;
+                    })
+                    .join("")
+                : `<div class="no-tickets">Keine Zweitaccounts gefunden.</div>`;
+            if (html === altSig) return;
+            altSig = html;
+            box.innerHTML = html;
+        }
+        async function altAction(action, targetId, extra = {}) {
+            const label = userLabel(targetId);
+            let text = "";
+            if (action === "alt-detach") {
+                text = `Verknüpfung wirklich lösen?\n\n${label}\n\nEin Zweitaccount bekommt ein eigenes neues Konto (gleicher Minecraft-Name, 0 Kekse, ohne Streak und Items). Beim Hauptaccount werden alle Zweitaccounts gelöst und bekommen jeweils ein neues Konto.`;
+            }
+            if (action === "alt-set-main") {
+                text = `${label} als Hauptaccount festlegen?\n\nDie anderen verknüpften Accounts nutzen danach sein Konto. Haben sie ein eigenes Konto, wird dieses gelöscht (das Guthaben geht verloren, es steht im Log).`;
+            }
+            if (action === "alt-add") {
+                text = `Zweitaccount verknüpfen?\n\nHauptaccount: ${label}\nZweitaccount: ${extra.value}\n\nHaben beide ein Konto, gilt das des Hauptaccounts. Das Konto des Zweitaccounts wird gelöscht (das Guthaben geht verloren, es steht im Log).`;
+            }
+            if (!confirm(text)) return;
+            try {
+                const res = await fetch("/api/users/action", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    credentials: "same-origin",
+                    body: JSON.stringify({ userId: targetId, action, ...extra }),
+                });
+                if (res.status === 401) {
+                    showLogin();
+                    return;
+                }
+                const data = await res.json();
+                if (!data.success) return alert("Fehler: " + data.error);
+                await fetchStats();
+                modalSig = "";
+                if (openUserId) renderUserModal();
+                altSig = "";
+                renderAltOverview();
+            } catch {
+                alert("Fehler bei der Kommunikation mit dem Server");
+            }
+        }
+        function addAltTo(mainId) {
+            const value = prompt(`Discord-ID des Zweitaccounts für ${userLabel(mainId)}:`);
+            if (value === null) return;
+            const id = value.trim();
+            if (!/^\d{17,20}$/.test(id)) return alert("Ungültige Discord-ID.");
+            altAction("alt-add", mainId, { value: id });
+        }
+        function createAltLink() {
+            const main = prompt("Discord-ID des HAUPTACCOUNTS:");
+            if (main === null) return;
+            if (!/^\d{17,20}$/.test(main.trim())) return alert("Ungültige Discord-ID.");
+            addAltTo(main.trim());
+        }
+        function profileRow(label, value, field, u) {
+            const action = field === "id" ? "change-user-id" : "set-mc-name";
+            if (profileEdit && profileEdit.userId === u.userId && profileEdit.field === field) {
+                return `<div>${label}<span class="edit-box"><input id="profile-edit-input" value="${escapeHTML(profileEdit.value)}" oninput="profileEdit.value = this.value" onkeydown="profileEditKey(event)" /><button class="act-btn" onclick="saveProfileEdit()">✓</button><button class="act-btn" onclick="cancelProfileEdit()">✕</button></span></div>`;
+            }
+            const pencil = can(action) ? `<button class="pencil" title="Bearbeiten" onclick="startProfileEdit('${field}')">✎</button>` : "";
+            return `<div>${label}<b>${escapeHTML(value)}${pencil}</b></div>`;
+        }
+        function startProfileEdit(field) {
+            const u = rawUsersCache.find(function (x) {
+                return x.userId === openUserId;
+            });
+            if (!u) return;
+            profileEdit = { userId: u.userId, field, value: field === "id" ? u.userId : u.mcUsername || "" };
+            modalSig = "";
+            renderUserModal();
+        }
+        function cancelProfileEdit() {
+            profileEdit = null;
+            modalSig = "";
+            renderUserModal();
+        }
+        function profileEditKey(event) {
+            if (event.key === "Enter") saveProfileEdit();
+            if (event.key === "Escape") {
+                event.stopPropagation();
+                cancelProfileEdit();
+            }
+        }
+        async function saveProfileEdit() {
+            if (!profileEdit) return;
+            const value = String(profileEdit.value || "").trim();
+            if (profileEdit.field === "mc") await userAction("set-mc-name", { value });
+            else await userAction("change-user-id", { newUserId: value });
         }
         function logColor(type) {
             if (type === "plus") return "#4ade80";
