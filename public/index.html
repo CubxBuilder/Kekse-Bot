@@ -1379,6 +1379,7 @@
                             <option value="banned">Gebannt</option>
                             <option value="timeout">Im Timeout</option>
                             <option value="left">Nicht auf Server</option>
+							<option value="alts">Mit Zweitaccounts</option>
                         </select>
                         <select id="acc-sort" style="
                 padding: 6px 12px;
@@ -1664,7 +1665,7 @@ const CONSOLE_SPEC = {
             panel: { actions: { ticket: ["channel"], rules: ["channel"], verify: ["channel"], dashboard: ["channel"], daily: ["channel", "text", "text"] } },
             counting: { actions: { set: ["number"] } },
             ticket: { actions: { block: ["member", "number"] } },
-            alt: { actions: { add: ["user", "user"], remove: ["user"] } },
+			alt: { actions: { add: ["user", "user"], main: ["user"], remove: ["user"] } },
             giveaway: { actions: { start: ["channel", "duration", "text", "text"], reroll: ["giveaway", "number"] } },
             backup: { actions: { list: [] } },
             sys: { actions: { restart: [], update: [], stop: [] } },
@@ -2543,6 +2544,7 @@ function setupConsoleInput(level) {
                     rawXpLogsCache = d.xpLogs || {};
                     rawInventoriesCache = d.inventories || {};
                     processAndRenderAccounts();
+                    renderAltOverview();
                     if (openUserId) renderUserModal();
                 }
                 if (d.ping?.history && d.ping.history.length > 0) {
@@ -2970,7 +2972,9 @@ let lastLogSignature = "";
                         : badge("Konto gesperrt", "#f87171"),
             );
             if (!u.inGuild) b.push(badge("Nicht auf Server", "#888"));
-            if ((u.altIds || []).length) b.push(badge("Zweitaccount", "#9b59b6"));
+            if (u.altMain) b.push(badge("Zweitaccount", "#9b59b6"));
+            else if (u.altIsMain) b.push(badge("Hauptaccount", "#9b59b6"));
+            else if ((u.altIds || []).length) b.push(badge("Verknüpft", "#9b59b6"));
             if (u.banned) b.push(badge("Gebannt", "#f87171"));
             if (u.timeoutUntil && u.timeoutUntil > Date.now())
                 b.push(badge("Timeout", "#fbbf24"));
@@ -3048,6 +3052,7 @@ let lastLogSignature = "";
                 if (flt === "timeout")
                     return u.timeoutUntil && u.timeoutUntil > Date.now();
                 if (flt === "left") return !u.inGuild;
+				if (flt === "alts") return (u.altIds || []).length > 0;
                 return true;
             });
             if (sortBy === "balance-desc")
@@ -3078,17 +3083,17 @@ let lastLogSignature = "";
         function renderUserModal() {
             const u = rawUsersCache.find((x) => x.userId === openUserId);
             if (!u) return;
-            const sig = JSON.stringify(u) + JSON.stringify(rawInventoriesCache[u.userId] || null) + authLevel;
+            const sig = JSON.stringify(u) + JSON.stringify(rawInventoriesCache[u.userId] || null) + authLevel + JSON.stringify(profileEdit ? [profileEdit.userId, profileEdit.field] : null) + JSON.stringify((u.altIds || []).map(userLabel));
             if (sig === modalSig) return;
             modalSig = sig;
             const btn = (a, label, cls = "") =>
                 `<button class="act-btn ${cls}" ${can(a) ? "" : "disabled"} onclick="userAction('${a}')">${label}</button>`;
             const info = [
-                ["Discord ID", u.userId],
+                ["Discord ID", u.userId, "id"],
                 ["Username", u.username],
                 ["Anzeigename", u.displayName],
                 ["Account vorhanden", u.hasAccount ? "Ja" : "Nein"],
-                ["Minecraft", u.mcUsername || "—"],
+                ["Minecraft", u.mcUsername || "—", "mc"],
                 ["Server-Rang", u.rank],
                 ["Rang-System", u.tierName],
                 ["XP", `${u.xp}/${u.xpNeeded}`],
@@ -3112,7 +3117,7 @@ let lastLogSignature = "";
                         : "—",
                 ],
             ]
-                .map(([k, v]) => `<div>${k}<b>${escapeHTML(v)}</b></div>`)
+                .map(([k, v, f]) => (f ? profileRow(k, v, f, u) : `<div>${k}<b>${escapeHTML(v)}</b></div>`))
                 .join("");
             const warns = u.warns.length
                 ? u.warns
@@ -3126,14 +3131,19 @@ let lastLogSignature = "";
 					<div class="modal-head"><h3 style="border:none; padding:0;">${escapeHTML(u.displayName)} <span style="color:var(--text-muted);">@${escapeHTML(u.username)}</span></h3><button class="act-btn" onclick="closeUserModal()">✕</button></div>
 					${authLevel ? "" : `<div style="color:#fbbf24; font-size:.78rem;">Kein gültiger Token – nur Ansicht.</div>`}
 					<div class="info-grid">${info}</div>
+					${renderAltBox(u)}
 					${renderInventoryBox(u)}
 					<div class="act-group"><h4>Warnungen</h4>${warns}</div>
 					<div class="act-group"><h4>Server-Rang</h4><div class="act-row">${btn("promote-user", "Promote User")}${btn("demote-user", "Demote User")}${btn("clan-kick", "Clan Kick", "danger")}</div></div>
 					<div class="act-group"><h4>Rang-System &amp; XP (Admin*)</h4><div class="act-row">${btn("promote-rang", "Promote Rang")}${btn("demote-rang", "Demote Rang")}${btn("add-xp", "+ XP")}${btn("remove-xp", "− XP")}</div></div>
 					<div class="act-group"><h4>Konto</h4><div class="act-row">${btn("add-kekse", "+ Kekse")}${btn("remove-kekse", "− Kekse")}${btn("toggle-block", u.accountActive ? "Konto sperren" : "Konto entsperren")}</div></div>
-					<div class="act-group"><h4>Identität</h4><div class="act-row">${btn("set-mc-name", "Minecraft-Name ändern")}${btn("change-user-id", "Discord-ID ändern", "danger")}</div></div>
 					<div class="act-group"><h4>Daten (Admin)</h4><div class="act-row">${btn("purge-data", "Alle Daten löschen", "danger")}</div></div>
 					<div class="act-group"><h4>Moderation</h4><div class="act-row">${btn("warn", "Warn")}${btn("timeout", "Timeout")}${btn("untimeout", "Untimeout")}${btn("kick", "Kick", "danger")}${btn("ban", "Ban", "danger")}${btn("unban", "Unban")}</div></div>`;
+            const editInput = $("profile-edit-input");
+            if (editInput) {
+                editInput.focus();
+                editInput.setSelectionRange(editInput.value.length, editInput.value.length);
+            }
         }
         async function userAction(action, extra = {}) {
             const u = rawUsersCache.find((x) => x.userId === openUserId);
@@ -3165,19 +3175,15 @@ let lastLogSignature = "";
                 payload.reason = r;
             }
             if (action === "set-mc-name") {
-                const value = prompt(`Neuer Minecraft-Name für ${u.username}:\n(aktuell: ${u.mcUsername || "—"})`);
-                if (value === null) return;
-                const name = value.trim();
+                const name = String(extra.value || "").trim();
                 if (name.length < 3 || name.length > 32) return alert("Der Minecraft-Name muss 3 bis 32 Zeichen lang sein.");
                 if (!confirm(`Minecraft-Name wirklich ändern?\n\nUser: ${u.username}\nAlt: ${u.mcUsername || "—"}\nNeu: ${name}`)) return;
                 payload.value = name;
             }
             if (action === "change-user-id") {
-                const value = prompt(`Neue Discord-ID für ${u.username}\n(aktuell: ${u.userId}):`);
-                if (value === null) return;
-                const newId = value.trim();
+                const newId = String(extra.newUserId || "").trim();
                 if (!/^\d{17,20}$/.test(newId)) return alert("Ungültige Discord-ID.");
-                if (!confirm(`Discord-ID wirklich ändern?\n\nUser: ${u.username}\nAlte ID: ${u.userId}\nNeue ID: ${newId}\n\nKonto, Kekse, Inventar, XP/Rang, Logs, Counting-Stand, Zweitaccount-Verknüpfungen, Verwarnungen, Shop-Ablaufdaten und Erinnerungen werden auf die neue ID verschoben. Das lässt sich nicht automatisch rückgängig machen.`)) return;
+                if (!confirm(`Discord-ID wirklich ändern?\n\nUser: ${u.username}\nAlte ID: ${u.userId}\nNeue ID: ${newId}\n\nKonto, Kekse, Inventar, XP/Rang, Logs, Counting-Stand, Zweitaccount-Verknüpfungen, Verwarnungen, Shop-Ablaufdaten und Erinnerungen werden auf die neue ID verschoben. Username und Anzeigename werden danach vom neuen Account übernommen. Das lässt sich nicht automatisch rückgängig machen.`)) return;
                 const typed = prompt("Zur Bestätigung den Benutzernamen eingeben:");
                 if (typed === null) return;
                 if (typed.trim() !== u.username) return alert("Benutzername stimmt nicht überein.");
@@ -3210,11 +3216,11 @@ let lastLogSignature = "";
                 }
                 const data = await res.json();
                 if (data.success) {
+                    if (action === "change-user-id") openUserId = payload.newUserId;
+                    profileEdit = null;
                     await fetchStats();
-                    if (action === "change-user-id") {
-                        closeUserModal();
-                        return;
-                    }
+                    altSig = "";
+                    renderAltOverview();
                     modalSig = "";
                     renderUserModal();
                 } else alert("Fehler: " + data.error);
@@ -3359,8 +3365,15 @@ let lastLogSignature = "";
         $("ticket-toggle").addEventListener("click", () =>
             $("ticket-archive").classList.toggle("collapsed"),
         );
-        $("accounts-toggle").addEventListener("click", function () {
-            $("accounts-database").classList.toggle("collapsed");
+		$("accounts-toggle").addEventListener("click", function () {
+			$("accounts-database").classList.toggle("collapsed");
+		});
+        $("alt-toggle").addEventListener("click", function () {
+            $("alt-accounts").classList.toggle("collapsed");
+        });
+        $("alt-search").addEventListener("input", function () {
+            altSig = "";
+            renderAltOverview();
         });
         function toggleUserLogs(userId, kind) {
             if (openedLogUsers.get(userId) === kind) openedLogUsers.delete(userId);
