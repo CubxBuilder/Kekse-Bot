@@ -5645,6 +5645,49 @@ export function initAdminFun(client) {
     }
   });
 }
+export function search(client) {
+    client.on("messageCreate", async message => {
+        if (!message.guild || message.author.bot) return;
+        if (!message.content.startsWith("!search")) return;
+        const args = message.content.slice(7).trim().split(/\s+/).filter(Boolean);
+        let channelId = null;
+        let userId = null;
+        if (args[0]?.match(/^<#(\d+)>$/)) channelId = args.shift().match(/\d+/)[0];
+        if (args[0]?.match(/^<@!?(\d+)>$/)) userId = args.shift().match(/\d+/)[0];
+        const query = args.join(" ").trim();
+        if (!query) return message.reply("Bitte gib einen Suchtext an.");
+        try {
+            const channels = channelId
+                ? [await message.guild.channels.fetch(channelId)].filter(Boolean)
+                : [...message.guild.channels.cache.values()];
+            const results = [];
+            for (const channel of channels) {
+                if (!channel.isTextBased() || !channel.messages) continue;
+                let lastMessageId = null;
+                while (true) {
+                    const options = { limit: 100 };
+                    if (lastMessageId) options.before = lastMessageId;
+                    const messages = await channel.messages.fetch(options);
+                    if (messages.size === 0) break;
+                    for (const msg of messages.values()) {
+                        if (userId && msg.author.id !== userId) continue;
+                        if (msg.content.toLowerCase().includes(query.toLowerCase())) results.push(msg.url);
+                    }
+                    lastMessageId = messages.last().id;
+                    if (messages.size < 100) break;
+                }
+            }
+            if (results.length === 0) return message.reply("Keine passenden Nachrichten gefunden.");
+            const output = results.join("\n");
+            for (let i = 0; i < output.length; i += 1900) {
+                await message.channel.send(output.slice(i, i + 1900));
+            }
+        } catch (error) {
+            console.error("Search error:", error);
+            message.reply("Bei der Suche ist ein Fehler aufgetreten.");
+        }
+    });
+}
 export async function wither(client) {
   const inactivity = 14 * 24 * 60 * 60 * 1000;
   const interval = 24 * 60 * 60 * 1000;
@@ -15075,6 +15118,7 @@ client.once("clientReady", async () => {
     await initInviteTracker(client);
     await setupVoiceModToggle(client);
     await handleSystemCommand(client);
+    search(client);
     await wither(client);
     // events
     await advent2026(client);
