@@ -1555,6 +1555,13 @@
             "add-kekse": 2,
             "remove-kekse": 2,
         };
+        Object.assign(ACTION_MIN, {
+            "set-mc-name": 1,
+            "change-user-id": 1,
+            "alt-add": 1,
+            "alt-detach": 1,
+            "alt-set-main": 1,
+        });
         let openedLogUsers = new Map();
         const $ = (id) => document.getElementById(id);
         const set = (id, v) => {
