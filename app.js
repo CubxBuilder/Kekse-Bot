@@ -482,7 +482,7 @@ async function logTransaction(userId, amount, type, description) {
   try {
     const StorageModel = mongoose.model("BotStorage");
     await StorageModel.updateOne(
-      { namespace: "economy", key: `tx_${userId}` },
+      { namespace: "economy", key: `tx_${resolveAccountId(userId)}` },
       {
         $push: {
           "value.history": {
@@ -580,8 +580,233 @@ export const getSaData = adminStore.get;
 export const setSaData = adminStore.set;
 export const getXpData = xpStore.get;
 export const setXpData = xpStore.set;
-export const getEcoData = economyStore.get;
-export const setEcoData = economyStore.set;
+export async function getEcoData(userId) {
+  return economyStore.get(resolveAccountId(userId));
+}
+export async function setEcoData(userId, data) {
+  return economyStore.set(resolveAccountId(userId), data);
+}
+const DETACHED_START_BALANCE = 0;
+let altAccountMap = {};
+function resolveAccountId(userId) {
+  return altAccountMap[userId] || userId;
+}
+function getAltsOf(mainId) {
+  return Object.keys(altAccountMap).filter(function (id) {
+    return altAccountMap[id] === mainId;
+  });
+}
+async function loadAltAccounts() {
+  const data = await getSaData("alt_accounts");
+  altAccountMap = data && typeof data === "object" ? data : {};
+}
+async function saveAltAccounts() {
+  await setSaData("alt_accounts", altAccountMap);
+}
+function isolateInNetworks(networks, ids) {
+  const removed = new Set(ids);
+  for (const id of ids) delete networks[id];
+  for (const [id, list] of Object.entries(networks)) {
+    if (!Array.isArray(list)) continue;
+    const kept = list.filter(function (uid) {
+      return !removed.has(uid);
+    });
+    if (kept.length) networks[id] = kept;
+    else delete networks[id];
+  }
+}
+async function grantEconomyRole(guild, userId) {
+  const member = await guild.members.fetch(userId).catch(returnNull);
+  if (member) await member.roles.add(config.roles.economy).catch(noop);
+}
+async function linkAltAccount(mainId, altId, guild) {
+  if (mainId === altId) {
+    throw new Error("Ein Account kann nicht mit sich selbst verknüpft werden.");
+  }
+  if (altAccountMap[mainId]) {
+    throw new Error(
+      `<@${mainId}> ist selbst Zweitaccount von <@${altAccountMap[mainId]}>. Bitte den Hauptaccount angeben.`,
+    );
+  }
+  if (altAccountMap[altId] === mainId) {
+    throw new Error(`<@${altId}> ist bereits Zweitaccount von <@${mainId}>.`);
+  }
+  if (altAccountMap[altId]) {
+    throw new Error(
+      `<@${altId}> ist bereits Zweitaccount von <@${altAccountMap[altId]}>. Bitte zuerst lösen.`,
+    );
+  }
+  if (getAltsOf(altId).length) {
+    throw new Error(
+      `<@${altId}> ist Hauptaccount von Zweitaccounts. Bitte zuerst lösen.`,
+    );
+  }
+  const first = mainId < altId ? mainId : altId;
+  const second = mainId < altId ? altId : mainId;
+  return withUserLock(first, function () {
+    return withUserLock(second, async function () {
+      const Storage = mongoose.model("BotStorage");
+      const mainDoc = await dbGet("economy", mainId, true);
+      const altDoc = await dbGet("economy", altId, true);
+      const mainHas = !!(mainDoc && mainDoc.username);
+      const altHas = !!(altDoc && altDoc.username);
+      const notes = [];
+      if (mainHas && altHas) {
+        await dbDelete("economy", [altId]);
+        await Storage.deleteOne({ namespace: "economy", key: "tx_" + altId });
+        notes.push(
+          `**Gelöscht:** Konto von <@${altId}> (${altDoc.balance || 0} Kekse, Minecraft: ${altDoc.mcUsername || "—"}${altDoc.blocked ? ", gesperrt" : ""}). Es gilt das Konto von <@${mainId}> (${mainDoc.balance || 0} Kekse).`,
+        );
+      } else if (altHas) {
+        const mainUser = await client.users.fetch(mainId).catch(returnNull);
+        const moved = JSON.parse(JSON.stringify(altDoc));
+        moved.userId = mainId;
+        moved.username = mainUser ? mainUser.username : altDoc.username;
+        await dbSet("economy", mainId, moved);
+        const altTx = await Storage.findOne({
+          namespace: "economy",
+          key: "tx_" + altId,
+        }).lean();
+        if (altTx && altTx.value) {
+          await Storage.updateOne(
+            { namespace: "economy", key: "tx_" + mainId },
+            { $set: { value: altTx.value } },
+            { upsert: true },
+          );
+        }
+        await dbDelete("economy", [altId]);
+        await Storage.deleteOne({ namespace: "economy", key: "tx_" + altId });
+        notes.push(
+          `Das Konto von <@${altId}> (${moved.balance || 0} Kekse) liegt jetzt als gemeinsames Konto beim Hauptaccount <@${mainId}>.`,
+        );
+      } else if (mainHas) {
+        notes.push(
+          `<@${altId}> nutzt jetzt das Konto von <@${mainId}> (${mainDoc.balance || 0} Kekse).`,
+        );
+      } else {
+        notes.push(
+          "Es gibt noch kein Konto. Es wird beim Anlegen gemeinsam genutzt.",
+        );
+      }
+      altAccountMap[altId] = mainId;
+      await saveAltAccounts();
+      const networks = (await getSaData("alt_networks")) || {};
+      const group = Array.from(
+        new Set([
+          mainId,
+          altId,
+          ...(networks[mainId] || []),
+          ...(networks[altId] || []),
+        ]),
+      );
+      for (const id of group) {
+        networks[id] = group.filter(function (uid) {
+          return uid !== id;
+        });
+      }
+      await setSaData("alt_networks", networks);
+      if (mainHas || altHas) {
+        await grantEconomyRole(guild, mainId);
+        await grantEconomyRole(guild, altId);
+      }
+      statsCache.time = 0;
+      return {
+        short: `<@${altId}> ist jetzt Zweitaccount von <@${mainId}>`,
+        details: `**Hauptaccount:** <@${mainId}>\n**Zweitaccount:** <@${altId}>\n${notes.join("\n")}`,
+      };
+    });
+  });
+}
+async function unlinkAltAccount(targetId, guild, createAccounts = true) {
+  const mainOf = altAccountMap[targetId];
+  const alts = getAltsOf(targetId);
+  const networks = (await getSaData("alt_networks")) || {};
+  if (!mainOf && !alts.length) {
+    if (!(networks[targetId] && networks[targetId].length)) {
+      throw new Error("Für diesen Account existieren keine Verknüpfungen.");
+    }
+    const before = [targetId, ...networks[targetId]];
+    isolateInNetworks(networks, [targetId]);
+    await setSaData("alt_networks", networks);
+    statsCache.time = 0;
+    return {
+      short: `<@${targetId}> wurde aus der Verknüpfung gelöst`,
+      details: `**Account:** <@${targetId}>\n**Vorherige Gruppe:** ${before
+        .map(function (uid) {
+          return `<@${uid}>`;
+        })
+        .join(", ")}\nDie Verknüpfung hatte keinen Hauptaccount, es wurden keine Konten geändert.`,
+    };
+  }
+  const mainId = mainOf || targetId;
+  const leaving = mainOf ? [targetId] : alts;
+  return withUserLock(mainId, async function () {
+    const mainDoc = await dbGet("economy", mainId, true);
+    const notes = [];
+    for (const id of leaving) {
+      delete altAccountMap[id];
+      if (createAccounts && mainDoc && mainDoc.username) {
+        const user = await client.users.fetch(id).catch(returnNull);
+        await dbSet("economy", id, {
+          userId: id,
+          username: user ? user.username : "Unbekannt",
+          mcUsername: mainDoc.mcUsername,
+          balance: DETACHED_START_BALANCE,
+          blocked: mainDoc.blocked === true,
+          claimedDailies: {},
+        });
+        notes.push(
+          `<@${id}> hat ein eigenes, neues Konto bekommen (Minecraft: ${mainDoc.mcUsername || "—"}, ${DETACHED_START_BALANCE} Kekse, ohne Streak und Items).`,
+        );
+      }
+    }
+    await saveAltAccounts();
+    isolateInNetworks(networks, mainOf ? [targetId] : [mainId, ...alts]);
+    await setSaData("alt_networks", networks);
+    statsCache.time = 0;
+    return {
+      short: mainOf
+        ? `<@${targetId}> wurde vom Hauptaccount <@${mainId}> gelöst`
+        : `Alle Zweitaccounts von <@${mainId}> wurden gelöst`,
+      details: `**Hauptaccount:** <@${mainId}>\n**Gelöst:** ${leaving
+        .map(function (uid) {
+          return `<@${uid}>`;
+        })
+        .join(", ")}\n${notes.join("\n")}`,
+    };
+  });
+}
+async function setAltMain(newMainId, guild) {
+  if (altAccountMap[newMainId]) {
+    throw new Error(
+      `<@${newMainId}> ist Zweitaccount von <@${altAccountMap[newMainId]}> und kann nicht Hauptaccount werden.`,
+    );
+  }
+  const networks = (await getSaData("alt_networks")) || {};
+  const members = (networks[newMainId] || []).filter(function (id) {
+    return altAccountMap[id] !== newMainId;
+  });
+  if (!members.length) {
+    throw new Error(
+      getAltsOf(newMainId).length
+        ? "Dieser Account ist bereits Hauptaccount."
+        : "Für diesen Account existiert keine Verknüpfung.",
+    );
+  }
+  const lines = [];
+  for (const id of members) {
+    try {
+      const result = await linkAltAccount(newMainId, id, guild);
+      lines.push(result.details);
+    } catch (error) {
+      lines.push(`<@${id}>: ${error.message}`);
+    }
+  }
+  return {
+    short: `<@${newMainId}> ist jetzt Hauptaccount`,
+    details: lines.join("\n\n"),
+  };
+}
 export const getWageData = wageStore.get;
 export const setWageData = wageStore.set;
 const XP_BASE_PRICE = 10;
@@ -1586,8 +1811,8 @@ async function transferBalance(fromId, toId, amount, fromDescription, toDescript
   if (!Number.isSafeInteger(amount) || amount <= 0) {
     throw new Error("Ungültiger Betrag");
   }
-  if (fromId === toId) {
-    throw new Error("Absender und Empfänger sind identisch");
+  if (resolveAccountId(fromId) === resolveAccountId(toId)) {
+    throw new Error("Absender und Empfänger teilen sich ein Konto");
   }
   const from = await getEcoData(fromId);
   const to = await getEcoData(toId);
@@ -2191,8 +2416,8 @@ async function startTrade(ctx) {
   if (!targetId) {
     return ctx.fail("Nutzung: `!trade @User`");
   }
-  if (targetId === ctx.member.id) {
-    return ctx.fail("Du kannst nicht mit dir selbst handeln.");
+  if (resolveAccountId(targetId) === resolveAccountId(ctx.member.id)) {
+    return ctx.fail("Du kannst nicht mit dir selbst oder deinem Zweitaccount handeln.");
   }
   const target = await ctx.guild.members
     .fetch(targetId)
@@ -2349,8 +2574,8 @@ async function startMultiplayerCoinflip(ctx) {
   if (!targetUser || isNaN(betAmount) || betAmount <= 0) {
     return ctx.fail("Nutzung: `!coinflip @User <Einsatz>`");
   }
-  if (targetUser.id === ctx.userId) {
-    return ctx.fail("Du kannst nicht gegen dich selbst spielen.");
+  if (resolveAccountId(targetUser.id) === resolveAccountId(ctx.userId)) {
+    return ctx.fail("Du kannst nicht gegen dich selbst oder deinen Zweitaccount spielen.");
   }
   if (ctx.channelId !== config.channels.casino) {
     return ctx.fail(`Nur in <#${config.channels.casino}> nutzbar.`);
@@ -2467,8 +2692,8 @@ async function startMultiplayerSsp(ctx) {
   if (!targetUser || isNaN(betAmount) || betAmount <= 0) {
     return ctx.fail("Nutzung: `!ssp @User <Einsatz>`");
   }
-  if (targetUser.id === ctx.userId) {
-    return ctx.fail("Du kannst nicht gegen dich selbst spielen.");
+  if (resolveAccountId(targetUser.id) === resolveAccountId(ctx.userId)) {
+    return ctx.fail("Du kannst nicht gegen dich selbst oder deinen Zweitaccount spielen.");
   }
   if (ctx.channelId !== config.channels.casino) {
     return ctx.fail(`Nur in <#${config.channels.casino}> nutzbar.`);
@@ -2726,7 +2951,7 @@ async function startPayall(ctx) {
       function (m) {
         return (
           !m.user.bot &&
-          m.id !== ctx.userId &&
+          resolveAccountId(m.id) !== resolveAccountId(ctx.userId) &&
           m.roles.cache.has(config.roles.economy)
         );
       },
@@ -2738,7 +2963,11 @@ async function startPayall(ctx) {
       }),
     );
 
+    const seenAccounts = new Set();
     return loaded.filter(function (r) {
+      const accountKey = resolveAccountId(r.id);
+      if (seenAccounts.has(accountKey)) return false;
+      seenAccounts.add(accountKey);
       return r.data && r.data.username && !r.data.blocked;
     });
   };
@@ -3444,14 +3673,15 @@ async function postChangelog(guild, items, log) {
 const payallBusy = new Set();
 const userLocks = new Map();
 function withUserLock(userId, task) {
-  const previous = userLocks.get(userId) || Promise.resolve();
+  const lockKey = resolveAccountId(userId);
+  const previous = userLocks.get(lockKey) || Promise.resolve();
   const run = previous.then(function () {
     return task();
   });
   const tail = run.catch(noop);
-  userLocks.set(userId, tail);
+  userLocks.set(lockKey, tail);
   tail.then(function () {
-    if (userLocks.get(userId) === tail) userLocks.delete(userId);
+    if (userLocks.get(lockKey) === tail) userLocks.delete(lockKey);
   });
   return run;
 }
@@ -3490,7 +3720,7 @@ async function performSteal(guild, thiefMember) {
         .filter(
           (m) =>
             !m.user.bot &&
-            m.id !== thiefId &&
+            resolveAccountId(m.id) !== resolveAccountId(thiefId) &&
             m.roles.cache.has(config.roles.economy),
         )
         .map((m) => m),
@@ -4742,7 +4972,7 @@ if (subCommand === "pay") {
     return denyReply(msg, ACCOUNT_BLOCKED_TEXT);
   }
 
-  if (targetUserId === msg.author.id) {
+  if (resolveAccountId(targetUserId) === resolveAccountId(msg.author.id)) {
     console.log(
       `Reply ${msg.author.username}: Du kannst dir selbst keine Kekse überweisen.`,
     );
@@ -5102,10 +5332,17 @@ if (subCommand === "payall") {
         const userData = await getEcoData(interaction.user.id);
         let prevBalance = userData?.balance;
         const mcUsername = interaction.fields.getTextInputValue("mc_username");
+        const ownerId = resolveAccountId(interaction.user.id);
+        const ownerUser =
+          ownerId === interaction.user.id
+            ? interaction.user
+            : await client.users.fetch(ownerId).catch(returnNull);
         const accountData = {
           ...userData,
-          userId: interaction.user.id,
-          username: interaction.user.username,
+          userId: ownerId,
+          username: ownerUser
+            ? ownerUser.username
+            : interaction.user.username,
           mcUsername: mcUsername,
           balance: userData.username
             ? userData.balance || 0
@@ -5119,6 +5356,10 @@ if (subCommand === "payall") {
           .catch(returnNull);
         if (member) {
           await member.roles.add(config.roles.economy).catch(noop);
+        }
+        for (const linkedId of [ownerId, ...getAltsOf(ownerId)]) {
+          if (linkedId === interaction.user.id) continue;
+          await grantEconomyRole(interaction.guild, linkedId);
         }
         console.log(`<@${interaction.user.id}> hat ein Konto erstellt.`);
         await interaction.reply({
@@ -7961,7 +8202,7 @@ async function collectRefundLogs(userId, username) {
   };
 }
 async function collectBankLogs(userId, count) {
-  const doc = await dbGet("economy", "tx_" + userId);
+  const doc = await dbGet("economy", "tx_" + resolveAccountId(userId));
   return ((doc && doc.history) || []).slice(0, count);
 }
 async function collectUserMessages(guild, userId, count) {
@@ -9956,6 +10197,9 @@ const ACTION_MIN_LEVEL = {
   unban: 1,
   "set-mc-name": 1,
   "change-user-id": 1,
+  "alt-add": 1,
+  "alt-detach": 1,
+  "alt-set-main": 1,
   "promote-user": 2,
   "demote-user": 2,
   "clan-kick": 2,
@@ -9988,7 +10232,7 @@ const CONSOLE_COMMAND_LEVELS = {
   panel: { ticket: 3, rules: 3, verify: 3, daily: 3, dashboard: 3 },
   counting: { set: 3 },
   ticket: { block: 1 },
-  alt: { add: 1, remove: 1 },
+  alt: { add: 1, main: 1, remove: 1 },
   giveaway: { start: 1, reroll: 1 },
   backup: { list: 3 },
   sys: { restart: 2, update: 3, stop: 3 },
@@ -10101,6 +10345,7 @@ async function buildUserDatabase(guild) {
   }
   const expirations = (await dbGet("shop", "expirations", true)) || {};
   const altNetworks = (await getSaData("alt_networks")) || {};
+  const mainIds = new Set(Object.values(altAccountMap));
   const xpMap = new Map(xpDocs.map((d) => [d.key, d.value || {}]));
   const modData = await getMData("moderation");
   const warnsMap = modData.warns || {};
@@ -10113,7 +10358,8 @@ async function buildUserDatabase(guild) {
   const users = [];
   for (const id of ids) {
     const member = guild.members.cache.get(id);
-    const eco = ecoMap.get(id) || {};
+    const eco = ecoMap.get(resolveAccountId(id)) || {};
+    const ownName = resolveAccountId(id) === id ? eco.username : null;
     const xp = xpMap.get(id) || {};
     const ban = banMap.get(id);
     const tierIdx = Math.min(xp.rang ?? 0, ROLES_TIERS.length - 1);
@@ -10126,12 +10372,12 @@ async function buildUserDatabase(guild) {
       userId: id,
       username:
         member?.user.username ||
-        eco.username ||
+        ownName ||
         ban?.user.username ||
         "Unbekannt",
       displayName:
         member?.displayName ||
-        eco.username ||
+        ownName ||
         ban?.user.username ||
         "Unbekannt",
       inGuild: !!member,
@@ -10151,7 +10397,12 @@ async function buildUserDatabase(guild) {
       warns: warnsMap[id] || [],
       activeItems: getActiveItems(member, id, expirations),
       altIds: altNetworks[id] || [],
+      altMain: altAccountMap[id] || null,
+      altIsMain: mainIds.has(id),
     });
+  }
+  for (const [altId, mainId] of Object.entries(altAccountMap)) {
+    if (txLogs[mainId]) txLogs[altId] = txLogs[mainId];
   }
   return { users, txLogs, invLogs, xpLogs, inventories };
 }
@@ -10869,6 +11120,9 @@ async function changeUserId(oldId, newId, guild) {
   if (newId === oldId) {
     throw new Error("Die neue ID ist identisch mit der alten ID.");
   }
+  if (resolveAccountId(oldId) === resolveAccountId(newId)) {
+    throw new Error("Die neue ID gehört zur selben Konto-Gruppe.");
+  }
   const newUser = await client.users.fetch(newId).catch(returnNull);
   if (!newUser) throw new Error("Zu dieser ID gibt es keinen Discord-Account.");
   if (newUser.bot) throw new Error("Die neue ID gehört zu einem Bot.");
@@ -10908,6 +11162,9 @@ async function moveUserData(oldId, newUser, guild) {
   if (newId in (countingData.scoreboard || {})) conflicts.add("Counting-Stand");
   const networks = (await getSaData("alt_networks")) || {};
   if (networks[newId]) conflicts.add("Zweitaccount-Verknüpfungen");
+  if (altAccountMap[newId] || getAltsOf(newId).length) {
+    conflicts.add("Zweitaccount-Zuordnung");
+  }
   const modData = await getMData("moderation");
   if (modData.warns && modData.warns[newId]) conflicts.add("Verwarnungen");
   if (conflicts.size) {
@@ -11019,6 +11276,22 @@ async function moveUserData(oldId, newUser, guild) {
     await setSaData("alt_networks", networks);
     moved.push("Zweitaccount-Verknüpfungen");
   }
+  let mapChanged = false;
+  if (altAccountMap[oldId]) {
+    altAccountMap[newId] = altAccountMap[oldId];
+    delete altAccountMap[oldId];
+    mapChanged = true;
+  }
+  for (const id of Object.keys(altAccountMap)) {
+    if (altAccountMap[id] === oldId) {
+      altAccountMap[id] = newId;
+      mapChanged = true;
+    }
+  }
+  if (mapChanged) {
+    await saveAltAccounts();
+    moved.push("Hauptaccount-Zuordnung");
+  }
   if (modData.warns && modData.warns[oldId]) {
     modData.warns[newId] = modData.warns[oldId];
     delete modData.warns[oldId];
@@ -11119,6 +11392,9 @@ if (
     "unwarn",
     "set-mc-name",
     "change-user-id",
+    "alt-add",
+    "alt-detach",
+    "alt-set-main",
   ].includes(action)
 ) {
   const actorRank = DASHBOARD_RANKS[level] || 0;
@@ -11234,6 +11510,23 @@ case "purge-data":
         info = await changeUserId(userId, String(newUserId || "").trim(), guild);
         break;
       }
+      case "alt-add": {
+        const altId = parseDiscordId(value);
+        if (!altId) fail("Ungültige Discord-ID.");
+        const result = await linkAltAccount(userId, altId, guild);
+        info = result.details;
+        break;
+      }
+      case "alt-detach": {
+        const result = await unlinkAltAccount(userId, guild);
+        info = result.details;
+        break;
+      }
+      case "alt-set-main": {
+        const result = await setAltMain(userId, guild);
+        info = result.details;
+        break;
+      }
       case "toggle-block": {
         const d = await needAccount();
         d.blocked = !d.blocked;
@@ -11316,8 +11609,9 @@ const CONSOLE_HELP = [
   { key: ["deldata"], text: "`deldata <user>` | delete all data from user" },
   { key: ["counting", "set"], text: "`counting set <number>` | set counting nummer" },
   { key: ["ticket", "block"], text: "`ticket block <user> [duration (d)]` | set ticket block for user" },
-  { key: ["alt", "add"], text: "`alt add <user> <user>` | set sec account" },
-  { key: ["alt", "remove"], text: "`alt remove <user>` | remove sec account" },
+  { key: ["alt", "add"], text: "`alt add <main> <alt>` | link alt account to main account" },
+  { key: ["alt", "main"], text: "`alt main <user>` | set main account of a link" },
+  { key: ["alt", "remove"], text: "`alt remove <user>` | unlink alt (main: unlink all)" },
   { header: "Nachrichten" },
   { key: ["clear"], text: "`clear <channel> [number] [user ...] [duration]` | clear messages from channel" },
   { key: ["msg", "send"], text: "`msg send <channel> <text>` | send message" },
@@ -11645,6 +11939,16 @@ async function logDashboardAction(actor, action, userId, data) {
       const verb = action === "clan-kick" ? "kick" : action.split("-")[0];
       console.log(`${by} hat "!member ${verb}" für ${target} genutzt (${info})`);
       return;
+    }
+    if (action === "alt-add" || action === "alt-detach" || action === "alt-set-main") {
+      const title =
+        action === "alt-add"
+          ? "Zweitaccount verknüpft"
+          : action === "alt-detach"
+            ? "Zweitaccount gelöst"
+            : "Hauptaccount festgelegt";
+      console.log(`${by} hat "${title}" für ${target} genutzt (${String(info).replace(/\n+/g, " | ")}).`);
+      return sendActionLog(identity.user, "Moderation System", title, String(info));
     }
     if (action === "set-mc-name") {
       console.log(
@@ -12201,74 +12505,36 @@ async function consoleTicket(c) {
   return [`<@${userId}> wurde für ${days} Tage von Tickets ausgeschlossen.`];
 }
 async function consoleAlt(c) {
-  const networks = (await getSaData("alt_networks")) || {};
   if (c.action === "add") {
     if (!c.tokens[2] || !c.tokens[3]) {
-      throw new Error("Nutzung: alt add <user> <user>");
+      throw new Error("Nutzung: alt add <hauptaccount> <zweitaccount>");
     }
-    const first = resolveConsoleUser(c.guild, c.tokens[2].text);
-    const second = resolveConsoleUser(c.guild, c.tokens[3].text);
-    if (first === second) {
-      throw new Error("Ein Account kann nicht mit sich selbst verknüpft werden.");
-    }
-    const group = Array.from(
-      new Set([
-        first,
-        second,
-        ...(networks[first] || []),
-        ...(networks[second] || []),
-      ]),
-    );
-    for (const id of group) {
-      networks[id] = group.filter(function (uid) {
-        return uid !== id;
-      });
-    }
-    await setSaData("alt_networks", networks);
-    await sendActionLog(
-      c.logUser,
-      null,
-      "Zweitaccount verknüpft",
-      `**Accounts:** <@${first}> und <@${second}>\n**Gruppe Gesamt:** ${group
-        .map(function (uid) {
-          return `<@${uid}>`;
-        })
-        .join(", ")}`,
-    );
-    console.log(`${c.by} hat einen Zweitaccount verifiziert`);
-    return [`Die Accounts <@${first}> und <@${second}> wurden verknüpft.`];
+    const mainId = resolveConsoleUser(c.guild, c.tokens[2].text);
+    const altId = resolveConsoleUser(c.guild, c.tokens[3].text);
+    const result = await linkAltAccount(mainId, altId, c.guild);
+    await sendActionLog(c.logUser, null, "Zweitaccount verknüpft", result.details);
+    console.log(`${c.by} hat einen Zweitaccount verknüpft`);
+    return result.details.split("\n").filter(Boolean);
+  }
+  if (c.action === "main") {
+    if (!c.tokens[2]) throw new Error("Nutzung: alt main <user>");
+    const mainId = resolveConsoleUser(c.guild, c.tokens[2].text);
+    const result = await setAltMain(mainId, c.guild);
+    await sendActionLog(c.logUser, null, "Hauptaccount festgelegt", result.details);
+    console.log(`${c.by} hat einen Hauptaccount festgelegt`);
+    return result.details.split("\n").filter(Boolean);
   }
   if (c.action === "remove") {
     if (!c.tokens[2]) throw new Error("Nutzung: alt remove <user>");
     const targetId = resolveConsoleUser(c.guild, c.tokens[2].text);
-    const linkedWith = networks[targetId];
-    if (!linkedWith || !linkedWith.length) {
-      throw new Error("Für diesen Account existieren keine Verknüpfungen.");
-    }
-    const fullGroup = [targetId, ...linkedWith];
-    delete networks[targetId];
-    for (const id of linkedWith) {
-      if (!networks[id]) continue;
-      networks[id] = networks[id].filter(function (uid) {
-        return uid !== targetId;
-      });
-      if (!networks[id].length) delete networks[id];
-    }
-    await setSaData("alt_networks", networks);
-    await sendActionLog(
-      c.logUser,
-      null,
-      "Zweitaccount entfernt",
-      `**Account:** <@${targetId}>\n**Vorherige Gruppe:** ${fullGroup
-        .map(function (uid) {
-          return `<@${uid}>`;
-        })
-        .join(", ")}`,
-    );
-    console.log(`${c.by} hat einen Zweitaccount entfernt`);
-    return [`Der Account <@${targetId}> wurde aus dem Netzwerk gelöst.`];
+    const result = await unlinkAltAccount(targetId, c.guild);
+    await sendActionLog(c.logUser, null, "Zweitaccount gelöst", result.details);
+    console.log(`${c.by} hat einen Zweitaccount gelöst`);
+    return result.details.split("\n").filter(Boolean);
   }
-  throw new Error("Nutzung: alt add <user> <user> | alt remove <user>");
+  throw new Error(
+    "Nutzung: alt add <hauptaccount> <zweitaccount> | alt main <user> | alt remove <user>",
+  );
 }
 async function consoleGiveaway(c) {
   const t = c.tokens;
@@ -12908,6 +13174,10 @@ async function purgeUserData(userId, options) {
   }
   const names = await collectUserNames(userId, member);
   const parts = [];
+  if (altAccountMap[userId] || getAltsOf(userId).length) {
+    await unlinkAltAccount(userId, guild, getAltsOf(userId).length > 0);
+    parts.push("Zweitaccount-Zuordnung");
+  }
 if (
   await deleteStorageKeys("economy", [
     userId,
@@ -13536,35 +13806,44 @@ const commands = [
     .setIntegrationTypes(0),
   new SlashCommandBuilder()
     .setName("zweitaccount")
-    .setDescription("Verwaltet die Zweitaccounts von Mitgliedern")
+    .setDescription("Verwaltet Zweitaccounts, die sich das Konto des Hauptaccounts teilen")
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .addSubcommand((sub) =>
       sub
         .setName("add")
-        .setDescription(
-          "Verknüpft zwei Accounts miteinander (ID oder Erwähnung)",
-        )
+        .setDescription("Macht einen Account zum Zweitaccount eines Hauptaccounts")
         .addStringOption((opt) =>
           opt
-            .setName("account_1")
-            .setDescription("Erster Account (ID oder Erwähnung)")
+            .setName("hauptaccount")
+            .setDescription("Hauptaccount, dessen Konto geteilt wird (ID oder Erwähnung)")
             .setRequired(true),
         )
         .addStringOption((opt) =>
           opt
-            .setName("account_2")
-            .setDescription("Zweiter Account (ID oder Erwähnung)")
+            .setName("zweitaccount")
+            .setDescription("Zweitaccount, das das Konto mitnutzt (ID oder Erwähnung)")
+            .setRequired(true),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("main")
+        .setDescription("Legt bei einer bestehenden Verknüpfung den Hauptaccount fest")
+        .addStringOption((opt) =>
+          opt
+            .setName("nutzer")
+            .setDescription("Der Account, der Hauptaccount werden soll")
             .setRequired(true),
         ),
     )
     .addSubcommand((sub) =>
       sub
         .setName("remove")
-        .setDescription("Löst eine bestimmte Account-Verknüpfung auf")
+        .setDescription("Löst ein Zweitaccount, beim Hauptaccount alle Zweitaccounts")
         .addStringOption((opt) =>
           opt
             .setName("nutzer")
-            .setDescription("ID oder Erwähnung des zu entfernenden Accounts")
+            .setDescription("ID oder Erwähnung des Accounts")
             .setRequired(true),
         ),
     ),
@@ -14607,7 +14886,7 @@ async function handleSlashCommand(interaction) {
       if (amount <= 0) {
         return replyEphemeral(interaction, "Bitte gib eine gültige Anzahl an Keksen an.");
       }
-      if (targetUser.id === user.id) {
+      if (resolveAccountId(targetUser.id) === resolveAccountId(user.id)) {
         return replyEphemeral(interaction, "Du kannst dir selbst keine Kekse überweisen.");
       }
       if (amount > (userData.balance || 0)) {
@@ -14723,81 +15002,47 @@ async function handleSlashCommand(interaction) {
       return replyEphemeral(interaction, "Keine Berechtigung.");
     }
     const subCommand = options.getSubcommand();
-    let networks = (await getSaData("alt_networks")) || {};
-    if (subCommand === "add") {
-      const input1 = parseDiscordId(options.getString("account_1"));
-      const input2 = parseDiscordId(options.getString("account_2"));
-      if (!input1 || !input2) {
-        return replyEphemeral(interaction, "Ungültige IDs oder Erwähnungen angegeben.");
-      }
-      if (input1 === input2) {
-        return replyEphemeral(interaction, "Ein Account kann nicht mit sich selbst verknüpft werden.");
-      }
-      let list1 = networks[input1] || [];
-      let list2 = networks[input2] || [];
-      let allLinked = new Set([input1, input2, ...list1, ...list2]);
-      const finalGroup = Array.from(allLinked);
-      for (const id of finalGroup) {
-        networks[id] = finalGroup.filter((uid) => uid !== id);
-      }
-      await setSaData("alt_networks", networks);
-      await replyEphemeral(interaction, `Die Accounts <@${input1}> und <@${input2}> wurden erfolgreich verknüpft.`);
-      const logChannel = client.channels.cache.get(config.channels.logs);
-      if (logChannel) {
-        const logEmbed = new EmbedBuilder()
-          .setColor(EMBED_COLOR)
-          .setAuthor({
-            name: user.username,
-            iconURL: user.displayAvatarURL({ size: 512 }),
-          })
-          .setDescription(
-            `**Aktion:** \`Zweitaccount verknüpft\`\n**Accounts:** <@${input1}> und <@${input2}>\n**Gruppe Gesamt:** ${finalGroup.map((uid) => `<@${uid}>`).join(", ")}`,
-          )
-          .setTimestamp();
-        await logChannel.send({ embeds: [logEmbed] }).catch(noop);
-      }
-      console.log(`<@${user.id}> hat einen Zweitaccount verifiziert`);
-    }
-    if (subCommand === "remove") {
-      const targetId = parseDiscordId(options.getString("nutzer"));
-      if (!targetId) {
-        return replyEphemeral(interaction, "Ungültige ID oder Erwähnung angegeben.");
-      }
-      const linkedWith = networks[targetId];
-      if (!linkedWith || linkedWith.length === 0) {
-        return replyEphemeral(interaction, "Für diesen Account existieren keine Verknüpfungen.");
-      }
-      const fullGroup = [targetId, ...linkedWith];
-      delete networks[targetId];
-      for (const id of linkedWith) {
-        if (networks[id]) {
-          networks[id] = networks[id].filter((uid) => uid !== targetId);
-          if (networks[id].length === 0) {
-            delete networks[id];
-          }
+    await interaction.deferReply({ flags: [MessageFlags.Ephemeral] });
+    try {
+      let result;
+      let title;
+      if (subCommand === "add") {
+        const mainId = parseDiscordId(options.getString("hauptaccount"));
+        const altId = parseDiscordId(options.getString("zweitaccount"));
+        if (!mainId || !altId) {
+          return interaction.editReply({
+            content: "Ungültige IDs oder Erwähnungen angegeben.",
+          });
+        }
+        result = await linkAltAccount(mainId, altId, guild);
+        title = "Zweitaccount verknüpft";
+      } else {
+        const targetId = parseDiscordId(options.getString("nutzer"));
+        if (!targetId) {
+          return interaction.editReply({
+            content: "Ungültige ID oder Erwähnung angegeben.",
+          });
+        }
+        if (subCommand === "main") {
+          result = await setAltMain(targetId, guild);
+          title = "Hauptaccount festgelegt";
+        } else {
+          result = await unlinkAltAccount(targetId, guild);
+          title = "Zweitaccount gelöst";
         }
       }
-      await setSaData("alt_networks", networks);
-      await replyEphemeral(interaction, `Der Account <@${targetId}> wurde aus dem Netzwerk gelöst.`);
-      const logChannel = client.channels.cache.get(config.channels.logs);
-      if (logChannel) {
-        const logEmbed = new EmbedBuilder()
-          .setColor(EMBED_COLOR)
-          .setAuthor({
-            name: user.username,
-            iconURL: user.displayAvatarURL({ size: 512 }),
-          })
-          .setDescription(
-            `**Aktion:** \`Zweitaccount entfernt\`\n**Account:** <@${targetId}>\n**Vorherige Gruppe:** ${fullGroup.map((uid) => `<@${uid}>`).join(", ")}`,
-          )
-          .setTimestamp();
-        await logChannel.send({ embeds: [logEmbed] }).catch(noop);
-      }
-      console.log(`<@${user.id}> hat einen Zweitaccount entfernt`);
+      await sendActionLog(user, null, title, result.details);
+      console.log(`<@${user.id}> hat "${title}" genutzt`);
+      return interaction.editReply({ content: result.details });
+    } catch (error) {
+      return interaction.editReply({ content: error.message });
     }
   }
 }
 client.once("clientReady", async () => {
+  await loadAltAccounts().catch(function (error) {
+    console.error(error);
+  });
   setBotPresence();
   client.on(Events.ShardResume, function () {
     setBotPresence();
