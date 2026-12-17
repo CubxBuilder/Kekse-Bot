@@ -1548,12 +1548,12 @@
             "demote-user": 2,
             "clan-kick": 2,
             "purge-data": 2,
-            "promote-rang": 2,
-            "demote-rang": 2,
-            "add-xp": 2,
-            "remove-xp": 2,
-            "add-kekse": 2,
-            "remove-kekse": 2,
+            "promote-rang": 3,
+            "demote-rang": 3,
+            "add-xp": 3,
+            "remove-xp": 3,
+            "add-kekse": 3,
+            "remove-kekse": 3,
         };
         Object.assign(ACTION_MIN, {
             "set-mc-name": 1,
@@ -1704,7 +1704,7 @@ const CONSOLE_SPEC = {
         let consoleSuggest = { open: false, items: [], active: 0, start: 0, end: 0 };
         let consoleLastSent = { text: "", time: 0 };
         function consoleNeedsConfirm(command) {
-            return /^(sys\s|deldata\s|clear\s|mod\s+(ban|kick)\s|srank\s+kick\s)/i.test(command);
+			return /^(sys\s|deldata\s|clear\s|mod\s+(ban|kick)\s|srank\s+kick\s|alt\s+(add|main|remove)\s)/i.test(command);
         }
         function consoleTokens(value) {
             const tokens = [];
