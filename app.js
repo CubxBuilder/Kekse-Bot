@@ -5507,7 +5507,7 @@ async function fuehreGehaltszahlungAus(now) {
       try {
         await member.send({
           embeds: [embed],
-          content: `Dein aktueller Kontostand beträgt: **${userData.balance} Kekse** :cookie:`,
+          content: `Dein aktueller Kontostand beträgt: **${newBalance} Kekse** :cookie:`,
         });
         const logchannel = client.channels.cache.get(config.channels.logs);
         logchannel.send(
@@ -5980,7 +5980,12 @@ export async function advent2026(client) {
     }
   };
   client.on("messageCreate", messageHandler);
-  client.on("interactionCreate", buttonHandler);
+  client.on("interactionCreate", function (interaction) {
+    if (!interaction.isButton() || interaction.customId !== "advent2026_claim") return;
+    return withUserLock(interaction.user.id, function () {
+      return buttonHandler(interaction);
+    });
+  });
   return { messageHandler, buttonHandler };
 }
 const AUDIT_CONSOLE_TEXT = {
@@ -7467,7 +7472,13 @@ export async function initGiveaway(client) {
           await removeActiveGiveaway(msgId);
           giveawayFailures.delete(msgId);
         } else {
-          giveawayFailures.set(msgId, (giveawayFailures.get(msgId) || 0) + 1);
+          const failures = (giveawayFailures.get(msgId) || 0) + 1;
+          giveawayFailures.set(msgId, failures);
+          if (failures >= 5) {
+            console.error(
+              `Giveaway ${msgId} wurde nach 5 Fehlversuchen aufgegeben und bleibt in der Liste. Bitte manuell prüfen.`,
+            );
+          }
         }
       } finally {
         endingGiveaways.delete(msgId);
@@ -11585,16 +11596,20 @@ if (
       case "add-kekse":
       case "remove-kekse": {
         if (isNaN(val) || val <= 0) fail("Ungültige Menge");
-        const d = await needAccount();
-        if (action === "add-kekse") {
-          d.balance = (d.balance || 0) + val;
-          await logTransaction(userId, val, "plus", "Gutschrift");
-        } else {
-          d.balance = Math.max(0, (d.balance || 0) - val);
-          await logTransaction(userId, val, "minus", "Abzug");
-        }
-        await setEcoData(userId, d);
-        info = `${action === "add-kekse" ? "+" : "-"}${val} Kekse`;
+        await needAccount();
+        const applied = await withUserLock(userId, async function () {
+          const current = (await getEcoData(userId)).balance || 0;
+          const delta = action === "add-kekse" ? val : -Math.min(current, val);
+          if (delta !== 0) {
+            await adjustBalance(
+              userId,
+              delta,
+              action === "add-kekse" ? "Gutschrift" : "Abzug",
+            );
+          }
+          return Math.abs(delta);
+        });
+        info = `${action === "add-kekse" ? "+" : "-"}${applied} Kekse`;
         break;
       }
 case "purge-data":
