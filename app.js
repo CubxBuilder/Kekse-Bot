@@ -220,6 +220,7 @@ async function runJackpotDraw(channel) {
     `<@${winner.userId}> hat den Jackpot in höhe von ${totalPool} gewonnen.`,
   );
 }
+const TICKET_ARCHIVE_MAX_BYTES = 12 * 1024 * 1024;
 let archives = [];
 export async function initTicketArchive(app, getTickData, setTickData) {
   try {
@@ -306,6 +307,14 @@ export async function archiveTicket(
       messages,
     });
     if (archives.length > 100) archives.pop();
+    let archiveBytes = Buffer.byteLength(JSON.stringify({ archive: archives }));
+    while (archiveBytes > TICKET_ARCHIVE_MAX_BYTES && archives.length > 1) {
+      const dropped = archives.pop();
+      console.warn(
+        `Ticket-Archiv zu groß, das älteste Ticket "${dropped.name}" wurde entfernt.`,
+      );
+      archiveBytes = Buffer.byteLength(JSON.stringify({ archive: archives }));
+    }
     await setTickData("archive_list", { archive: archives });
     console.log(
       `"${name}" archiviert. Ersteller: ${creator?.id ? `<@${creator.id}>` : "Unbekannt"} Nachrichten: ${messages.length}`,
@@ -504,33 +513,38 @@ export async function addBalance(userId, amount, description = "Gutschrift") {
   if (!Number.isSafeInteger(amount) || amount <= 0) {
     throw new Error("Ungültiger Betrag");
   }
-  const data = await getEcoData(userId);
-  if (!data || !data.username || data.blocked) {
-    throw new Error("Konto nicht verfügbar");
-  }
-  data.balance = (data.balance || 0) + amount;
-  await setEcoData(userId, data);
-  await logTransaction(userId, amount, "plus", description);
-  return data.balance;
+  return withUserLock(userId, async function () {
+    const data = await getEcoData(userId);
+    if (!data || !data.username || data.blocked) {
+      throw new Error("Konto nicht verfügbar");
+    }
+    data.balance = (data.balance || 0) + amount;
+    await setEcoData(userId, data);
+    await logTransaction(userId, amount, "plus", description);
+    return data.balance;
+  });
 }
 export async function removeBalance(userId, amount, description = "Abbuchung") {
   if (!Number.isSafeInteger(amount) || amount <= 0) {
     throw new Error("Ungültiger Betrag");
   }
-  const data = await getEcoData(userId);
-  if (!data || !data.username || data.blocked) {
-    throw new Error("Konto nicht verfügbar");
-  }
-  const balance = data.balance || 0;
-  if (balance < amount) {
-    throw new Error("Nicht genügend Kekse");
-  }
-  data.balance = balance - amount;
-  await setEcoData(userId, data);
-  await logTransaction(userId, amount, "minus", description);
-  return data.balance;
+  return withUserLock(userId, async function () {
+    const data = await getEcoData(userId);
+    if (!data || !data.username || data.blocked) {
+      throw new Error("Konto nicht verfügbar");
+    }
+    const balance = data.balance || 0;
+    if (balance < amount) {
+      throw new Error("Nicht genügend Kekse");
+    }
+    data.balance = balance - amount;
+    await setEcoData(userId, data);
+    await logTransaction(userId, amount, "minus", description);
+    return data.balance;
+  });
 }
 import { dbGet, dbSet, dbDelete, dbConnection } from "./database.js";
+import { AsyncLocalStorage } from "node:async_hooks";
 function createDataAccess(namespace, createFallback) {
   return {
     async get(key) {
@@ -619,6 +633,15 @@ async function grantEconomyRole(guild, userId) {
   const member = await guild.members.fetch(userId).catch(returnNull);
   if (member) await member.roles.add(config.roles.economy).catch(noop);
 }
+function mentionList(ids, max = 3) {
+  const shown = ids
+    .slice(0, max)
+    .map(function (id) {
+      return `<@${id}>`;
+    })
+    .join(", ");
+  return ids.length > max ? `${shown} (+${ids.length - max} weitere)` : shown;
+}
 async function linkAltAccount(mainId, altId, guild) {
   if (mainId === altId) {
     throw new Error("Ein Account kann nicht mit sich selbst verknüpft werden.");
@@ -650,13 +673,13 @@ async function linkAltAccount(mainId, altId, guild) {
       const altDoc = await dbGet("economy", altId, true);
       const mainHas = !!(mainDoc && mainDoc.username);
       const altHas = !!(altDoc && altDoc.username);
-      const notes = [];
+      let note = "";
+      let deleted = null;
       if (mainHas && altHas) {
         await dbDelete("economy", [altId]);
         await Storage.deleteOne({ namespace: "economy", key: "tx_" + altId });
-        notes.push(
-          `**Gelöscht:** Konto von <@${altId}> (${altDoc.balance || 0} Kekse, Minecraft: ${altDoc.mcUsername || "—"}${altDoc.blocked ? ", gesperrt" : ""}). Es gilt das Konto von <@${mainId}> (${mainDoc.balance || 0} Kekse).`,
-        );
+        deleted = { balance: altDoc.balance || 0 };
+        note = `Konto von <@${altId}> gelöscht (${deleted.balance} Kekse, MC: ${altDoc.mcUsername || "—"}${altDoc.blocked ? ", gesperrt" : ""}).`;
       } else if (altHas) {
         const mainUser = await client.users.fetch(mainId).catch(returnNull);
         const moved = JSON.parse(JSON.stringify(altDoc));
@@ -676,17 +699,11 @@ async function linkAltAccount(mainId, altId, guild) {
         }
         await dbDelete("economy", [altId]);
         await Storage.deleteOne({ namespace: "economy", key: "tx_" + altId });
-        notes.push(
-          `Das Konto von <@${altId}> (${moved.balance || 0} Kekse) liegt jetzt als gemeinsames Konto beim Hauptaccount <@${mainId}>.`,
-        );
+        note = `Konto von <@${altId}> übernommen (${moved.balance || 0} Kekse).`;
       } else if (mainHas) {
-        notes.push(
-          `<@${altId}> nutzt jetzt das Konto von <@${mainId}> (${mainDoc.balance || 0} Kekse).`,
-        );
+        note = `Nutzt das Konto (${mainDoc.balance || 0} Kekse).`;
       } else {
-        notes.push(
-          "Es gibt noch kein Konto. Es wird beim Anlegen gemeinsam genutzt.",
-        );
+        note = "Noch kein Konto vorhanden.";
       }
       altAccountMap[altId] = mainId;
       await saveAltAccounts();
@@ -712,7 +729,8 @@ async function linkAltAccount(mainId, altId, guild) {
       statsCache.time = 0;
       return {
         short: `<@${altId}> ist jetzt Zweitaccount von <@${mainId}>`,
-        details: `**Hauptaccount:** <@${mainId}>\n**Zweitaccount:** <@${altId}>\n${notes.join("\n")}`,
+        details: `**Haupt:** <@${mainId}> · **Zweit:** <@${altId}>\n${note}`,
+        deleted,
       };
     });
   });
@@ -725,24 +743,19 @@ async function unlinkAltAccount(targetId, guild, createAccounts = true) {
     if (!(networks[targetId] && networks[targetId].length)) {
       throw new Error("Für diesen Account existieren keine Verknüpfungen.");
     }
-    const before = [targetId, ...networks[targetId]];
     isolateInNetworks(networks, [targetId]);
     await setSaData("alt_networks", networks);
     statsCache.time = 0;
     return {
       short: `<@${targetId}> wurde aus der Verknüpfung gelöst`,
-      details: `**Account:** <@${targetId}>\n**Vorherige Gruppe:** ${before
-        .map(function (uid) {
-          return `<@${uid}>`;
-        })
-        .join(", ")}\nDie Verknüpfung hatte keinen Hauptaccount, es wurden keine Konten geändert.`,
+      details: `**Gelöst:** <@${targetId}> (Verknüpfung ohne Hauptaccount, keine Konten geändert)`,
     };
   }
   const mainId = mainOf || targetId;
   const leaving = mainOf ? [targetId] : alts;
   return withUserLock(mainId, async function () {
     const mainDoc = await dbGet("economy", mainId, true);
-    const notes = [];
+    let created = 0;
     for (const id of leaving) {
       delete altAccountMap[id];
       if (createAccounts && mainDoc && mainDoc.username) {
@@ -755,9 +768,7 @@ async function unlinkAltAccount(targetId, guild, createAccounts = true) {
           blocked: mainDoc.blocked === true,
           claimedDailies: {},
         });
-        notes.push(
-          `<@${id}> hat ein eigenes, neues Konto bekommen (Minecraft: ${mainDoc.mcUsername || "—"}, ${DETACHED_START_BALANCE} Kekse, ohne Streak und Items).`,
-        );
+        created++;
       }
     }
     await saveAltAccounts();
@@ -768,11 +779,7 @@ async function unlinkAltAccount(targetId, guild, createAccounts = true) {
       short: mainOf
         ? `<@${targetId}> wurde vom Hauptaccount <@${mainId}> gelöst`
         : `Alle Zweitaccounts von <@${mainId}> wurden gelöst`,
-      details: `**Hauptaccount:** <@${mainId}>\n**Gelöst:** ${leaving
-        .map(function (uid) {
-          return `<@${uid}>`;
-        })
-        .join(", ")}\n${notes.join("\n")}`,
+      details: `**Haupt:** <@${mainId}> · **Gelöst:** ${mentionList(leaving)}${created ? `\n${created} neue Konten mit ${DETACHED_START_BALANCE} Kekse, ohne Streak und Items.` : ""}`,
     };
   });
 }
@@ -793,18 +800,36 @@ async function setAltMain(newMainId, guild) {
         : "Für diesen Account existiert keine Verknüpfung.",
     );
   }
-  const lines = [];
+  const linked = [];
+  const failed = [];
+  let deletedCount = 0;
+  let deletedKekse = 0;
+  let firstError = "";
   for (const id of members) {
     try {
       const result = await linkAltAccount(newMainId, id, guild);
-      lines.push(result.details);
+      linked.push(id);
+      if (result.deleted) {
+        deletedCount++;
+        deletedKekse += result.deleted.balance;
+      }
     } catch (error) {
-      lines.push(`<@${id}>: ${error.message}`);
+      failed.push(id);
+      if (!firstError) firstError = error.message;
     }
+  }
+  const lines = [
+    `**Haupt:** <@${newMainId}> · **Verknüpft:** ${linked.length ? mentionList(linked) : "niemand"}`,
+  ];
+  if (deletedCount) {
+    lines.push(`Gelöschte Konten: ${deletedCount} (${deletedKekse} Kekse)`);
+  }
+  if (failed.length) {
+    lines.push(`Fehlgeschlagen: ${mentionList(failed)} (${firstError})`);
   }
   return {
     short: `<@${newMainId}> ist jetzt Hauptaccount`,
-    details: lines.join("\n\n"),
+    details: lines.join("\n"),
   };
 }
 export const getWageData = wageStore.get;
@@ -1796,16 +1821,18 @@ async function getAccountError(member, name) {
   return null;
 }
 async function adjustBalance(userId, delta, description) {
-  const data = await getEcoData(userId);
-  data.balance = (data.balance || 0) + delta;
-  await setEcoData(userId, data);
-  await logTransaction(
-    userId,
-    Math.abs(delta),
-    delta >= 0 ? "plus" : "minus",
-    description,
-  );
-  return data.balance;
+  return withUserLock(userId, async function () {
+    const data = await getEcoData(userId);
+    data.balance = (data.balance || 0) + delta;
+    await setEcoData(userId, data);
+    await logTransaction(
+      userId,
+      Math.abs(delta),
+      delta >= 0 ? "plus" : "minus",
+      description,
+    );
+    return data.balance;
+  });
 }
 async function transferBalance(fromId, toId, amount, fromDescription, toDescription) {
   if (!Number.isSafeInteger(amount) || amount <= 0) {
@@ -1814,24 +1841,29 @@ async function transferBalance(fromId, toId, amount, fromDescription, toDescript
   if (resolveAccountId(fromId) === resolveAccountId(toId)) {
     throw new Error("Absender und Empfänger teilen sich ein Konto");
   }
-  const from = await getEcoData(fromId);
-  const to = await getEcoData(toId);
-  if ((from.balance || 0) < amount) {
-    throw new Error("Nicht genügend Kekse");
-  }
-  from.balance = (from.balance || 0) - amount;
-  to.balance = (to.balance || 0) + amount;
-  await setEcoData(fromId, from);
-  try {
-    await setEcoData(toId, to);
-  } catch (error) {
-    from.balance += amount;
-    await setEcoData(fromId, from);
-    throw error;
-  }
-  await logTransaction(fromId, amount, "minus", fromDescription);
-  await logTransaction(toId, amount, "plus", toDescription);
-  return { fromBalance: from.balance, toBalance: to.balance };
+  const keys = [resolveAccountId(fromId), resolveAccountId(toId)].sort();
+  return withUserLock(keys[0], function () {
+    return withUserLock(keys[1], async function () {
+      const from = await getEcoData(fromId);
+      const to = await getEcoData(toId);
+      if ((from.balance || 0) < amount) {
+        throw new Error("Nicht genügend Kekse");
+      }
+      from.balance = (from.balance || 0) - amount;
+      to.balance = (to.balance || 0) + amount;
+      await setEcoData(fromId, from);
+      try {
+        await setEcoData(toId, to);
+      } catch (error) {
+        from.balance += amount;
+        await setEcoData(fromId, from);
+        throw error;
+      }
+      await logTransaction(fromId, amount, "minus", fromDescription);
+      await logTransaction(toId, amount, "plus", toDescription);
+      return { fromBalance: from.balance, toBalance: to.balance };
+    });
+  });
 }
 async function tryTransfer(fromId, toId, amount, description) {
   try {
@@ -2907,7 +2939,7 @@ function createTextDuelContext(msg, args) {
     },
     fail: function (text) {
       console.log(`Reply ${msg.author.username}: ${text}`);
-      return msg.reply({ content: text, flags: [MessageFlags.Ephemeral] });
+      return msg.reply(text);
     },
   };
 }
@@ -3258,6 +3290,8 @@ function createSlashBankAdminContext(interaction, sub) {
     },
   };
 }
+const REFUND_MAX_AMOUNT = 50000;
+const REFUND_MAX_OPEN_TOTAL = 100000;
 async function startRefund(ctx) {
   if (!ctx.member.roles.cache.has(config.roles.team)) {
     return ctx.say("Du hast keine Berechtigung diesen Befehl zu nutzen.");
@@ -3271,6 +3305,11 @@ async function startRefund(ctx) {
   if (!ctx.member.roles.cache.has(config.roles.economy)) {
     return ctx.say(ACCOUNT_REQUIRED_TEXT);
   }
+  if (amount > REFUND_MAX_AMOUNT) {
+    return ctx.say(
+      `Ein Refund darf höchstens ${formatNumber(REFUND_MAX_AMOUNT)} Kekse betragen.`,
+    );
+  }
   const target = await client.users.fetch(userId).catch(returnNull);
   if (!target) return ctx.say("User nicht gefunden.");
   const [logs, messages, bank] = await Promise.all([
@@ -3278,7 +3317,15 @@ async function startRefund(ctx) {
     collectUserMessages(ctx.guild, userId, 10),
     collectBankLogs(userId, 10),
   ]);
-  const id = await updateRefunds((data) => {
+  const id = await updateRefunds(function (data) {
+    const openTotal = Object.values(data.items)
+      .filter(function (item) {
+        return item.modId === ctx.userId;
+      })
+      .reduce(function (sum, item) {
+        return sum + (item.amount || 0);
+      }, 0);
+    if (openTotal + amount > REFUND_MAX_OPEN_TOTAL) return null;
     data.lastId += 1;
     const newId = String(data.lastId);
     data.items[newId] = {
@@ -3297,6 +3344,11 @@ async function startRefund(ctx) {
     };
     return newId;
   });
+  if (!id) {
+    return ctx.say(
+      `Deine offenen Refunds dürfen zusammen höchstens ${formatNumber(REFUND_MAX_OPEN_TOTAL)} Kekse betragen.`,
+    );
+  }
   await withUserLock(ctx.userId, async () => {
     await adjustBalance(ctx.userId, amount, `Refund-Guthaben #${id}`);
   });
@@ -3672,20 +3724,59 @@ async function postChangelog(guild, items, log) {
 }
 const payallBusy = new Set();
 const userLocks = new Map();
+const lockContext = new AsyncLocalStorage();
+const NESTED_LOCK_TIMEOUT_MS = 15000;
 function withUserLock(userId, task) {
   const lockKey = resolveAccountId(userId);
+  const held = lockContext.getStore();
+  if (held && held.has(lockKey)) return task();
   const previous = userLocks.get(lockKey) || Promise.resolve();
-  const run = previous.then(function () {
-    return task();
+  let release;
+  const gate = new Promise(function (resolve) {
+    release = resolve;
   });
-  const tail = run.catch(noop);
+  const tail = previous.then(function () {
+    return gate;
+  });
   userLocks.set(lockKey, tail);
   tail.then(function () {
     if (userLocks.get(lockKey) === tail) userLocks.delete(lockKey);
   });
-  return run;
+  const waiting = previous.then(function () {
+    return true;
+  });
+  let acquired = waiting;
+  let timer = null;
+  if (held && held.size) {
+    acquired = Promise.race([
+      waiting,
+      new Promise(function (resolve) {
+        timer = setTimeout(function () {
+          resolve(false);
+        }, NESTED_LOCK_TIMEOUT_MS);
+      }),
+    ]);
+  }
+  return acquired.then(async function (ok) {
+    if (timer) clearTimeout(timer);
+    if (!ok) {
+      waiting.then(release);
+      throw new Error(
+        "Das Konto wird gerade von einer anderen Aktion verwendet. Bitte versuche es erneut.",
+      );
+    }
+    const store = new Set(held || []);
+    store.add(lockKey);
+    try {
+      return await lockContext.run(store, task);
+    } finally {
+      store.delete(lockKey);
+      release();
+    }
+  });
 }
 const LOCKED_SLASH_COMMANDS = [
+  "daily",
   "roulette",
   "coinflip",
   "jackpot",
@@ -3778,9 +3869,11 @@ async function performSteal(guild, thiefMember) {
         text: "Der Diebstahl ist fehlgeschlagen. Versuche es später erneut.",
       };
     }
-    const thiefFresh = await getEcoData(thiefId);
-    thiefFresh.lastSteal = today;
-    await setEcoData(thiefId, thiefFresh);
+    await withUserLock(thiefId, async function () {
+      const thiefFresh = await getEcoData(thiefId);
+      thiefFresh.lastSteal = today;
+      await setEcoData(thiefId, thiefFresh);
+    });
     console.log(
       `<@${thiefId}> hat <@${victimMember.id}> ${amount} Kekse geklaut.`,
     );
@@ -4921,10 +5014,7 @@ export async function initEconomySystem(client) {
           console.log(
             `Reply ${msg.author.username}: Du besitzt bereits ein registriertes Bankkonto`,
           );
-          return msg.reply({
-            content: "Du besitzt bereits ein registriertes Bankkonto.",
-            flags: [MessageFlags.Ephemeral],
-          });
+          return msg.reply("Du besitzt bereits ein registriertes Bankkonto.");
         }
         const row = new ActionRowBuilder().addComponents(
           new ButtonBuilder()
@@ -4976,10 +5066,7 @@ if (subCommand === "pay") {
     console.log(
       `Reply ${msg.author.username}: Du kannst dir selbst keine Kekse überweisen.`,
     );
-    return msg.reply({
-      content: "Du kannst dir selbst keine Kekse überweisen.",
-      flags: [MessageFlags.Ephemeral],
-    });
+    return msg.reply("Du kannst dir selbst keine Kekse überweisen.");
   }
 
   if (amount > (userData.balance || 0)) {
@@ -5085,19 +5172,12 @@ if (subCommand === "payall") {
           console.log(
             `Reply ${msg.author.username}: Du benötigst ein registriertes Bankkonto um diese Funktion nutzen zu können. ("!bank create").`,
           );
-          return msg.reply({
-            content:
-              "Du benötigst ein registriertes Bankkonto um diese Funktion nutzen zu können. (\`!bank create\`).",
-            flags: [MessageFlags.Ephemeral],
-          });
+          return msg.reply("Du benötigst ein registriertes Bankkonto um diese Funktion nutzen zu können. (\`!bank create\`).");
         }
         const userData = await getEcoData(msg.author.id);
         if (userData.blocked) {
           console.log(`Reply ${msg.author.username}: Dein Konto ist gesperrt.`);
-          return msg.reply({
-            content: `Dein Konto ist gesperrt.`,
-            flags: [MessageFlags.Ephemeral],
-          });
+          return msg.reply(`Dein Konto ist gesperrt.`);
         }
         const userName = msg.author;
         if (msg.content.startsWith("!bank")) {
@@ -9254,15 +9334,9 @@ export async function initTickets(client) {
       const currentChannel = msg.channel;
       const user = msg.author;
       if (!msg.member.roles.cache.has(config.roles.team)) {
-        return msg.reply({
-          content: "Du hast keine Berechtigung diesen Befehl zu nutzen.",
-          flags: [MessageFlags.Ephemeral],
-        });
+        return msg.reply("Du hast keine Berechtigung diesen Befehl zu nutzen.");
       }
-      await msg.reply({
-        content: "Ticket-Schließung initiiert...",
-        flags: [MessageFlags.Ephemeral],
-      });
+      await msg.reply("Ticket-Schließung initiiert...");
       await closeTicket(currentChannel, user);
       console.log(`<@${user.id}> hat ${currentChannel} geschlossen`);
     }
@@ -11996,7 +12070,7 @@ async function logDashboardAction(actor, action, userId, data) {
           : action === "alt-detach"
             ? "Zweitaccount gelöst"
             : "Hauptaccount festgelegt";
-      console.log(`${by} hat "${title}" für ${target} genutzt (${String(info).replace(/\n+/g, " | ")}).`);
+      console.log(`${by} hat "${title}" für ${target} genutzt (${clipText(String(info).replace(/\n+/g, " | "), 200)}).`);
       return sendActionLog(identity.user, "Moderation System", title, String(info));
     }
     if (action === "set-mc-name") {
