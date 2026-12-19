@@ -5616,6 +5616,7 @@ async function handleSystemCommand(client) {
 }
 export function initAdminFun(client) {
   let isMarathonRunning = false;
+  const activeOvens = new Set();
   let lastCountingEasterEggDate = "";
   client.on("messageCreate", async (msg) => {
     if (msg.channel.id === config.channels.counting && !msg.author.bot && /^\d+$/.test(msg.content.trim())) {
@@ -5682,7 +5683,6 @@ export function initAdminFun(client) {
       return msg.reply(`UTC: ${new Date().toLocaleString("de-DE", { timeZone: "UTC" })}\nDeutschland: ${new Date().toLocaleString("de-DE", { timeZone: TIMEZONE })}`);
     }
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-    const activeOvens = new Set();
     if (cmd === "oven") {
       if (activeOvens.has(msg.author.id)) {
         return msg.reply("Dein Ofen läuft bereits! Konzentrier dich auf deinen aktuellen Keks.");
@@ -5729,6 +5729,7 @@ export function search(client) {
     client.on("messageCreate", async message => {
         if (!message.guild || message.author.bot) return;
         if (!message.content.startsWith("!search")) return;
+        if (!message.member || !message.member.roles.cache.has(config.roles.team)) return;
         const args = message.content.slice(7).trim().split(/\s+/).filter(Boolean);
         let channelId = null;
         let userId = null;
@@ -11626,22 +11627,27 @@ case "purge-data":
   statsCache.time = 0;
   break;
       case "set-mc-name": {
-        const d = await needAccount();
+        await needAccount();
         const newName = String(value || "").trim();
         if (newName.length < 3 || newName.length > 32) {
           fail("Der Minecraft-Name muss 3 bis 32 Zeichen lang sein.");
         }
-        const oldName = d.mcUsername || "nicht gesetzt";
-        if (newName === d.mcUsername) fail("Der Name ist bereits so gesetzt.");
-        d.mcUsername = newName;
-        await setEcoData(userId, d);
-        await logTransaction(
-          userId,
-          0,
-          "neutral",
-          `Minecraft-Name geändert (${oldName} → ${newName})`,
-        );
-        info = `${oldName} → ${newName}`;
+        info = await withUserLock(userId, async function () {
+          const d = await getEcoData(userId);
+          const oldName = d.mcUsername || "nicht gesetzt";
+          if (newName === d.mcUsername) {
+            throw new Error("Der Name ist bereits so gesetzt.");
+          }
+          d.mcUsername = newName;
+          await setEcoData(userId, d);
+          await logTransaction(
+            userId,
+            0,
+            "neutral",
+            `Minecraft-Name geändert (${oldName} → ${newName})`,
+          );
+          return `${oldName} → ${newName}`;
+        });
         break;
       }
       case "change-user-id": {
@@ -11666,16 +11672,20 @@ case "purge-data":
         break;
       }
       case "toggle-block": {
-        const d = await needAccount();
-        d.blocked = !d.blocked;
-        await logTransaction(
-          userId,
-          0,
-          "neutral",
-          `Konto ${d.blocked ? "gesperrt" : "entsperrt"}`,
-        );
-        await setEcoData(userId, d);
-        info = d.blocked ? "Konto gesperrt" : "Konto entsperrt";
+        await needAccount();
+        const nowBlocked = await withUserLock(userId, async function () {
+          const d = await getEcoData(userId);
+          d.blocked = !d.blocked;
+          await setEcoData(userId, d);
+          await logTransaction(
+            userId,
+            0,
+            "neutral",
+            `Konto ${d.blocked ? "gesperrt" : "entsperrt"}`,
+          );
+          return d.blocked;
+        });
+        info = nowBlocked ? "Konto gesperrt" : "Konto entsperrt";
         break;
       }
       case "timeout":
@@ -12024,16 +12034,17 @@ async function logDashboardAction(actor, action, userId, data) {
     }
     if (action === "add-kekse" || action === "remove-kekse") {
       const plus = action === "add-kekse";
+      const change = info || `${plus ? "+" : "-"}${amount} Kekse`;
       console.log(
         plus
-          ? `${target} erhält ${amount} Kekse.`
-          : `${target} verliert ${amount} Kekse`,
+          ? `${target} erhält Kekse (${change}).`
+          : `${target} verliert Kekse (${change}).`,
       );
       return sendActionLog(
         identity.user,
         "Bank System",
         "Konto-Aktualisierung",
-        `**Konto von:** ${target}\n**Aktion:** ${plus ? "+" : "-"}${amount} Kekse`,
+        `**Konto von:** ${target}\n**Aktion:** ${change}`,
       );
     }
     if (action === "toggle-block") {
@@ -13323,6 +13334,7 @@ if (
     "inv_" + userId,
     "invlog_" + userId,
     "xplog_" + userId,
+    "advent2026_" + userId,
   ])
 ) {
   parts.push("Konto, Transaktionen und Inventar");
