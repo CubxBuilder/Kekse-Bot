@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dashboard</title>
+    <link rel="icon" href="icon.png" type="image/png" />
+    <link rel="apple-touch-icon" href="icon.png" />
+    <link rel="manifest" href="dashboard-manifest.json" />
+    <meta name="theme-color" content="#111111" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <meta name="apple-mobile-web-app-title" content="Kekse Bot" />
+    <link rel="stylesheet" href="css/dashboard.css" />
+</head>
+<body>
+    <div id="dashboard-shell">
+        <header>
+            <img src="../icon.png" class="icon" />
+            <h1>Kekse Bot</h1>
+            <h1>Dashboard</h1>
+            <button id="logout-button">Abmelden</button>
+        </header>
+        <main>
+            <article id="server-statistics">
+                <h3>Server Statistiken</h3>
+                <div class="stats-grid">
+                    <ol>
+                        <li>
+                            Server Name
+                            <p id="server">—</p>
+                        </li>
+                        <li>
+                            Server ID
+                            <p id="server-id">—</p>
+                        </li>
+                        <li>
+                            Inhaber
+                            <p id="owner">—</p>
+                        </li>
+                    </ol>
+                    <ol>
+                        <li>
+                            Kanäle
+                            <p id="channels">—</p>
+                        </li>
+                        <li>
+                            Mitglieder
+                            <p id="users">—</p>
+                        </li>
+                        <li>
+                            Bots
+                            <p id="bots">—</p>
+                        </li>
+                    </ol>
+                </div>
+            </article>
+            <article id="server-status">
+                <h3>Bot Statistiken</h3>
+                <div class="stats-grid">
+                    <ol>
+                        <li>
+                            Ping
+                            <p id="ping">—</p>
+                        </li>
+                        <li>
+                            Durchschnitt
+                            <p id="avg-ping">—</p>
+                        </li>
+                        <li>
+                            Maximum
+                            <p id="max-ping">—</p>
+                        </li>
+                    </ol>
+                    <ol>
+                        <li>
+                            Uptime
+                            <p id="uptime">—</p>
+                        </li>
+                        <li>
+                            Version
+                            <p id="version">—</p>
+                        </li>
+                        <li>
+                            Letzter Start
+                            <p id="last-restart">—</p>
+                        </li>
+                    </ol>
+                </div>
+            </article>
+            <article>
+                <h3 class="console-head">
+                    <span>Console</span>
+                    <select id="log-day">
+                        <option value="today">Heute</option>
+                    </select>
+                </h3>
+                <div class="console" id="console">
+                    <div id="console-logs"><div class="no-logs">Warte auf Logs...</div></div>
+                </div>
+            </article>
+            <article>
+                <h3>Ping Statistik</h3>
+                <div style="position: relative; height: 160px; width: 100%">
+                    <canvas id="ping-chart"></canvas>
+                </div>
+            </article>
+            <article id="ticket-archive" class="collapsed" style="grid-column: 1 / -1">
+                <h3 id="ticket-toggle">Ticket Archiv</h3>
+                <div class="archive-body">
+                    <div style="
+                display: flex;
+                gap: 10px;
+                margin-bottom: 10px;
+                flex-wrap: wrap;
+              ">
+                        <input type="text" id="ticket-search" placeholder="Nach Kanal oder User suchen..." style="
+                  flex: 1;
+                  padding: 6px 12px;
+                  background: var(--bg-input);
+                  border: 1px solid var(--border);
+                  border-radius: var(--radius-sm);
+                  color: white;
+                " />
+                    </div>
+                    <div class="ticket-list" id="ticket-list">
+                        <div class="no-tickets">Warte auf Tickets...</div>
+                    </div>
+                </div>
+            </article>
+            <article id="accounts-database" style="grid-column: 1 / -1; flex-direction: column" class="collapsed">
+                <h3 id="accounts-toggle">
+                    User Datenbank
+                    <span id="auth-level" style="float: right; color: var(--text-muted)">…</span>
+                </h3>
+                <div class="archive-body">
+                    <div style="
+              display: flex;
+              gap: 10px;
+              margin-bottom: 10px;
+              flex-wrap: wrap;
+            ">
+                        <input type="text" id="acc-search"
+                            placeholder="Nach ID, Name, Anzeigename oder Minecraft Name suchen..." style="
+                flex: 1;
+                min-width: 200px;
+                padding: 6px 12px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                border-radius: var(--radius-sm);
+                color: white;
+              " />
+                        <select id="acc-filter" style="
+                padding: 6px 12px;
+                background: var(--bg-elevated);
+                border: 1px solid var(--border);
+                border-radius: var(--radius-sm);
+                color: white;
+              ">
+                            <option value="all">Alle User</option>
+                            <option value="account">Mit Konto</option>
+                            <option value="noaccount">Ohne Konto</option>
+                            <option value="blocked">Konto gesperrt</option>
+                            <option value="banned">Gebannt</option>
+                            <option value="timeout">Im Timeout</option>
+                            <option value="left">Nicht auf Server</option>
+							<option value="alts">Mit Zweitaccounts</option>
+                        </select>
+                        <select id="acc-sort" style="
+                padding: 6px 12px;
+                background: var(--bg-elevated);
+                border: 1px solid var(--border);
+                border-radius: var(--radius-sm);
+                color: white;
+              ">
+                            <option value="balance-desc">Höchster Kontostand</option>
+                            <option value="balance-asc">Niedrigster Kontostand</option>
+                            <option value="name">Name A-Z</option>
+                            <option value="rang">Rang-System</option>
+                            <option value="rank">Server-Rang</option>
+                        </select>
+                    </div>
+                    <div class="table-scroll">
+                        <table style="
+                width: 100%;
+                border-collapse: collapse;
+                text-align: left;
+                font-size: 0.85rem;
+              ">
+                            <thead>
+                                <tr style="
+                    border-bottom: 1px solid var(--border);
+                    color: var(--text-secondary);
+                  ">
+                                    <th style="padding: 8px">Discord Nutzer</th>
+                                    <th style="padding: 8px">Minecraft</th>
+                                    <th style="padding: 8px">Server-Rang</th>
+                                    <th style="padding: 8px">Rang-System</th>
+                                    <th style="padding: 8px">XP</th>
+                                    <th style="padding: 8px">Kontostand</th>
+                                    <th style="padding: 8px">Status</th>
+                                    <th style="padding: 8px">Logs</th>
+                                    <th style="padding: 8px">Aktionen</th>
+                                </tr>
+                            </thead>
+                            <tbody id="accounts-list"></tbody>
+                        </table>
+                    </div>
+                    <div id="acc-limit-note" style="color: var(--text-muted); font-size: 0.75rem"></div>
+                </div>
+            </article>
+            <article id="alt-accounts" class="collapsed" style="grid-column: 1 / -1; flex-direction: column">
+                <h3 id="alt-toggle">Zweitaccounts</h3>
+                <div class="archive-body">
+                    <div style="display: flex; gap: 10px; margin-bottom: 10px; flex-wrap: wrap;">
+                        <input type="text" id="alt-search" placeholder="Nach Name oder ID suchen..." style="flex: 1; min-width: 200px; padding: 6px 12px; background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius-sm); color: white;" />
+                        <button class="act-btn" onclick="createAltLink()">+ Verknüpfung erstellen</button>
+                    </div>
+                    <div id="alt-list" style="display: flex; flex-direction: column; gap: 10px; overflow-y: auto; max-height: 520px;"></div>
+                </div>
+            </article>
+            <article id="accounts-admin" style="grid-column: 1 / -1; flex-direction: column; display: none">
+                <h3>Dashboard Accounts</h3>
+                <div style="display: flex; justify-content: flex-end">
+                    <button id="account-create-btn" class="act-btn" onclick="openAccountDialog('create')"> + Account
+                        erstellen</button>
+                </div>
+                <div style="overflow-x: auto; width: 100%">
+                    <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 0.85rem">
+                        <thead>
+                            <tr style="border-bottom: 1px solid var(--border); color: var(--text-secondary)">
+                                <th style="padding: 8px">Benutzer</th>
+                                <th style="padding: 8px">Discord</th>
+                                <th style="padding: 8px">Status</th>
+                                <th style="padding: 8px">Aktionen</th>
+                            </tr>
+                        </thead>
+                        <tbody id="admin-accounts-list"></tbody>
+                    </table>
+                </div>
+                <div id="admin-accounts-note" class="hint"></div>
+            </article>
+        </main>
+        <div class="modal" id="user-modal" onclick="if (event.target === this) closeUserModal();">
+            <div class="modal-box" id="user-modal-box"></div>
+        </div>
+        <div class="modal" id="acc-modal" onclick="if (event.target === this) closeAccountDialog();">
+            <div class="modal-box" id="acc-modal-box" style="max-width: 460px"></div>
+        </div>
+        <footer>
+            <span>Kekse Bot Dashboard</span>
+            <span class="sep">|</span>
+            Version: <span id="Version">—</span>
+            <span class="sep">|</span>
+            Uptime: <span id="uptime-foot">—</span>
+            <span class="sep">|</span>
+            Ping: <span id="ping-foot">—</span>
+            <a href="/datenschutz" class="privacy"><span>Datenschutzerklärung</span></a>
+        </footer>
+    </div>
+    <div id="login-screen">
+		<form id="login-card" novalidate>
+            <h2>Kekse Bot Dashboard</h2>
+            <p>Bitte melde dich mit deinen Dashboard-Zugangsdaten an.</p>
+            <div id="login-form">
+                <label>
+                    Benutzername
+                    <input id="login-username" type="text" autocomplete="username" required maxlength="64" />
+                </label>
+                <label>
+                    Passwort
+                    <input id="login-password" type="password" autocomplete="current-password" required
+                        maxlength="128" />
+                </label>
+                <label class="login-check">
+                    <input id="login-remember" type="checkbox" />
+                    Angemeldet bleiben
+                </label>
+                <button type="submit">Anmelden</button>
+            </div>
+            <div id="verify-step" hidden>
+                <p>Öffne Discord und führe den folgenden Befehl aus:</p>
+                <code id="verify-code">--------</code>
+                <code id="verify-command">/dashboard-verify</code>
+                <p id="verify-info">Warte auf die Discord-Bestätigung...</p>
+                <div id="setup-step" hidden>
+                    <p>
+                        Bestätigung erfolgreich. Lege jetzt dein eigenes Passwort fest.
+                    </p>
+                    <label>
+                        Neues Passwort
+                        <input id="setup-password" type="password" autocomplete="new-password" minlength="12"
+                            maxlength="128" />
+                    </label>
+                    <label>
+                        Neues Passwort bestätigen
+                        <input id="setup-confirm" type="password" autocomplete="new-password" minlength="12"
+                            maxlength="128" />
+                    </label>
+                    <label class="login-check">
+                        <input id="setup-disable-2fa" type="checkbox" />
+                        2FA für zukünftige Logins deaktivieren
+                    </label>
+                    <button type="submit" id="setup-submit">Passwort speichern</button>
+                </div>
+            </div>
+            <p id="login-message"></p>
+        </form>
+    </div>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+    <script
+        src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+    <script src="js/state.js"></script>
+    <script src="js/console.js"></script>
+    <script src="js/admin-accounts.js"></script>
+    <script src="js/auth.js"></script>
+    <script src="js/markdown.js"></script>
+    <script src="js/stats-logs.js"></script>
+    <script src="js/users.js"></script>
+    <script src="js/tickets.js"></script>
+</body>
+</html>

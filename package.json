@@ -1,0 +1,21 @@
+{
+  "name": "kekse-bot",
+  "version": "3.2.3",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "backup": "node scripts/restart.mjs --backup-now"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "compression": "1.8.2",
+    "discord.js": "^14.22.0",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "mongoose": "^8.4.0"
+  }
+}
