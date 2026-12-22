@@ -1,18 +1,35 @@
 import { EmbedBuilder } from "discord.js";
 import mongoose from "mongoose";
-import { client } from "../../core/client.js";
 import { config } from "../../core/config.js";
-import { EMBED_COLOR, TIMEZONE, returnFalse, returnTrue } from "../../core/constants.js";
+import {
+  EMBED_COLOR,
+  TIMEZONE,
+  returnFalse,
+  returnTrue,
+} from "../../core/constants.js";
+import { withUserLock } from "../../core/locks.js";
 import { countingData } from "../community/counting.js";
-import { addBalance, getEcoData, setEcoData } from "./bank.js";
+import { addBalance, getEcoData, logInventory, setEcoData } from "./bank.js";
+import { SHOP_CATALOG, updateInventory } from "./inventory.js";
 import { formatNumber } from "./shop.js";
 import { getAccountError } from "./trade.js";
+import { addXP } from "../community/xpInvites.js";
 const DAILY_BASE = 100;
 const DAILY_BONUS_STEP_DAYS = 7;
 const DAILY_BONUS_PER_STEP = 100;
 const DAILY_ROLE_STREAK = 100;
 const DAILY_MULTIPLIER_MEMBER = 2;
 const DAILY_MULTIPLIER_TEAM = 3;
+const DAILY_ITEM_STEP_DAYS = 5;
+const DAILY_REWARD_ITEMS = [
+  "giveaway",
+  "xp30",
+  "xp60",
+  "puffer",
+  "charred",
+  "compliment",
+  "xp"
+];
 function berlinDayKey(date) {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: TIMEZONE,
@@ -49,17 +66,21 @@ function getDailyAmount(streak) {
     Math.floor(streak / DAILY_BONUS_STEP_DAYS) * DAILY_BONUS_PER_STEP
   );
 }
+function pickRandomDailyItemKey() {
+  return DAILY_REWARD_ITEMS[
+    Math.floor(Math.random() * DAILY_REWARD_ITEMS.length)
+  ];
+}
 export function getDailyStatus(data) {
-  const today = berlinDayKey();
+  const now = new Date();
+  const today = berlinDayKey(now);
   const daily =
     data && data.daily && typeof data.daily === "object" ? data.daily : {};
   const last = typeof daily.last === "string" ? daily.last : null;
   const gap = last ? dayNumber(today) - dayNumber(last) : null;
   const legacyToday = Object.values(
     (data && data.claimedDailies) || {},
-  ).includes(
-    new Date().toLocaleDateString("de-DE", { timeZone: TIMEZONE }),
-  );
+  ).includes(now.toLocaleDateString("de-DE", { timeZone: TIMEZONE }));
   const alive = gap !== null && gap >= 0 && gap <= 1;
   const streak = alive ? Number(daily.streak) || 0 : 0;
   return {
@@ -70,64 +91,104 @@ export function getDailyStatus(data) {
     best: Math.max(Number(daily.best) || 0, streak),
   };
 }
-export async function claimDaily(member) {
+export function claimDaily(member) {
   const userId = member.id;
-  const accountError = await getAccountError(member);
-  if (accountError) return { ok: false, text: accountError };
-  const data = (await getEcoData(userId)) || {};
-  const status = getDailyStatus(data);
-  if (status.claimedToday) {
-    return {
-      ok: false,
-      text: "Du hast deine täglichen Kekse bereits abgeholt! Versuche es nach 00:00 Uhr (de_DE) erneut.",
+  return withUserLock(userId, async function () {
+    const accountError = await getAccountError(member);
+    if (accountError) return { ok: false, text: accountError };
+    const data = (await getEcoData(userId)) || {};
+    const status = getDailyStatus(data);
+    if (status.claimedToday) {
+      return {
+        ok: false,
+        text: "Du hast deine täglichen Kekse bereits abgeholt! Versuche es nach 00:00 Uhr (Berliner Zeit) erneut.",
+      };
+    }
+    const previousStreak = Number(data.daily && data.daily.streak) || 0;
+    const broken = status.streak === 0 && previousStreak > 1;
+    const streak = status.streak + 1;
+    const base = getDailyAmount(streak);
+    const multiplier = getDailyMultiplier(member);
+    const amount = base * multiplier;
+    data.daily = {
+      streak,
+      last: status.today,
+      best: Math.max(status.best, streak),
     };
-  }
-  const broken =
-    status.streak === 0 && Number(data.daily && data.daily.streak) > 1;
-  const streak = status.streak + 1;
-  const base = getDailyAmount(streak);
-  const multiplier = getDailyMultiplier(member);
-  const amount = base * multiplier;
-  data.daily = {
-    streak,
-    last: status.today,
-    best: Math.max(status.best, streak),
-  };
-  await setEcoData(userId, data);
-  await addBalance(userId, amount, `Daily (Streak ${streak})`);
-  let gotRole = false;
-  if (
-    streak >= DAILY_ROLE_STREAK &&
-    !member.roles.cache.has(config.roles.daily)
-  ) {
-    gotRole = await member.roles
-      .add(config.roles.daily)
-      .then(returnTrue, returnFalse);
-  }
-  console.log(
-    `<@${userId}> hat seine täglichen Kekse abgeholt (${formatNumber(amount)} Kekse, Streak ${streak}).`,
-  );
-  const bonus = base - DAILY_BASE;
-  let calculation = `${DAILY_BASE} Basis`;
-  if (bonus > 0) calculation += ` + ${formatNumber(bonus)} Streak-Bonus`;
-  if (multiplier > 1) calculation = `(${calculation}) x${multiplier}`;
-  const lines = [
-    `Dir wurden **${formatNumber(amount)} Kekse** auf dein Bankkonto gutgeschrieben.`,
-    `Streak: **${dayLabel(streak)}**`,
-  ];
-  if (gotRole) {
-    lines.push(
-      `Du hast die Rolle <@&${config.roles.daily}> erhalten. (500 Tage Streak)`,
+    await setEcoData(userId, data);
+    await addBalance(userId, amount, `Daily (Streak ${streak})`);
+    let rewardItem = null;
+    if (streak % DAILY_ITEM_STEP_DAYS === 0) {
+      const rewardType = pickRandomDailyItemKey();
+      const item = SHOP_CATALOG[rewardType];
+      if (item) {
+        try {
+          if (item == "xp") {
+            await addXP(userId, 250, client, "Daily Reward");
+          } else {
+            await updateInventory(userId, function (inv) {
+              inv.items[rewardType] += 1;
+            });
+            await logInventory(
+            userId,
+            item.name,
+            1,
+            "plus",
+            `Daily-Streak (${dayLabel(streak)})`,
+          );
+          rewardItem = item;
+          }
+        } catch (err) {
+          console.error("Fehler beim Vergeben des Daily-Items:", err);
+        }
+      }
+    }
+    let gotRole = false;
+    if (
+      streak >= DAILY_ROLE_STREAK &&
+      !member.roles.cache.has(config.roles.daily)
+    ) {
+      gotRole = await member.roles
+        .add(config.roles.daily)
+        .then(returnTrue, returnFalse);
+    }
+    console.log(
+      `<@${userId}> hat seine täglichen Kekse abgeholt (${formatNumber(amount)} Kekse, Streak ${streak}${rewardItem ? `, Item: ${rewardItem.name}` : ""}).`,
     );
-  }
-  return { ok: true, text: lines.join("\n") };
+    const bonus = base - DAILY_BASE;
+    let calculation = `${DAILY_BASE} Basis`;
+    if (bonus > 0) calculation += ` + ${formatNumber(bonus)} Streak-Bonus`;
+    if (multiplier > 1) calculation = `(${calculation}) x${multiplier}`;
+    const lines = [
+      `Dir wurden **${formatNumber(amount)} Kekse** auf dein Bankkonto gutgeschrieben. (${calculation})`,
+      `Streak: **${dayLabel(streak)}**`,
+    ];
+    if (broken) {
+      lines.push(
+        `Deine vorherige Streak (${dayLabel(previousStreak)}) ist leider abgebrochen.`,
+      );
+    }
+    if (rewardItem) {
+      lines.push(
+        `Bonus-Item (${dayLabel(streak)} Streak): **1x ${rewardItem.name}** wurde in dein \`!inventory\` gelegt!`,
+      );
+    }
+    if (gotRole) {
+      lines.push(
+        `Du hast die Rolle <@&${config.roles.daily}> erhalten. (${dayLabel(DAILY_ROLE_STREAK)} Streak)`,
+      );
+    }
+    return { ok: true, text: lines.join("\n") };
+  });
 }
 export function buildHighscoreEmbed() {
   const current = Math.max(Math.abs(countingData.currentNumber) - 1, 0);
   const record = Math.max(countingData.highscore || 0, current);
+  const hasTimestamp =
+    Number.isFinite(countingData.highscoreAt) && countingData.highscoreAt > 0;
   const holder =
     countingData.highscore === record && countingData.highscoreBy
-      ? `\nErreicht von <@${countingData.highscoreBy}> am <t:${Math.floor(countingData.highscoreAt / 1000)}:D>`
+      ? `\nErreicht von <@${countingData.highscoreBy}>${hasTimestamp ? ` am <t:${Math.floor(countingData.highscoreAt / 1000)}:D>` : ""}`
       : "";
   return new EmbedBuilder()
     .setTitle(":trophy: Counting-Highscore")
@@ -143,6 +204,8 @@ export function buildStreakEmbed(member, data) {
   const nextAmount = getDailyAmount(status.streak + 1) * multiplier;
   const toBonus =
     DAILY_BONUS_STEP_DAYS - (status.streak % DAILY_BONUS_STEP_DAYS);
+  const toItem =
+    DAILY_ITEM_STEP_DAYS - (status.streak % DAILY_ITEM_STEP_DAYS);
   let today = status.claimedToday ? "Bereits abgeholt" : "Noch nicht abgeholt";
   if (status.atRisk && !status.claimedToday) {
     today += " (hol es heute ab, sonst bricht deine Streak ab)";
@@ -167,11 +230,16 @@ export function buildStreakEmbed(member, data) {
         value: `in ${dayLabel(toBonus)} (+${DAILY_BONUS_PER_STEP} pro Daily)`,
         inline: true,
       },
+      {
+        name: "Nächstes Random-Item",
+        value: `in ${dayLabel(toItem)}`,
+        inline: true,
+      },
       { name: "Rolle", value: roleText },
     )
     .setFooter({ text: "Kekse Clan" });
 }
-export async function initEconomyGetKekse(client) {
+export async function initEconomyGetKekse() {
   try {
     const StorageModel = mongoose.model("BotStorage");
     const [r] = await StorageModel.aggregate([
