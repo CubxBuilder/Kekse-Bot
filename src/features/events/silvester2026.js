@@ -25,7 +25,7 @@ export async function silvester2026(client) {
   const CUSTOM_ID = "silvester2026_claim";
   const MAX_TIMEOUT = 2147483647;
   const formatCountdown = (now) => {
-    if (now < START_AT) return "\\#\\#:\\#\\#";
+    if (now < START_AT) return "--:--:--";
     const remaining = Math.max(0, Math.floor((OPEN_AT - now) / 1000));
     const hours = String(Math.floor(remaining / 3600)).padStart(2, "0");
     const minutes = String(Math.floor((remaining % 3600) / 60)).padStart(2, "0");
@@ -144,13 +144,13 @@ export async function silvester2026(client) {
   const messageHandler = async (msg) => {
     if (msg.author.bot || !msg.guild || msg.content.trim() !== "!setup_silvester2026") return;
     const existing = await dbGet("economy", PANEL_KEY);
-    if (existing) return msg.reply("Das Silvester-Panel wurde bereits erstellt.");
+    if (existing) return msg.reply("Ein Silvester-Panel wurde bereits erstellt.");
     const panel = await msg.channel.send(buildPanel(Date.now()));
     cachedMessage = panel;
     lastKey = "";
     await dbSet("economy", PANEL_KEY, { channelId: msg.channel.id, messageId: panel.id });
     schedule();
-    await msg.reply("Das Silvester-Panel wurde erstellt und gespeichert.");
+    await msg.reply("Ein neues Silvester-Panel wurde erstellt.");
   };
   const buttonHandler = async (interaction) => {
     if (!interaction.isButton() || interaction.customId !== CUSTOM_ID) return;
@@ -164,8 +164,8 @@ export async function silvester2026(client) {
     if (phase !== "open") {
       return interaction.reply({
         content: phase === "closed"
-          ? "Die Silvester-Aktion ist bereits beendet."
-          : "Das Silvester-Geschenk kann erst am 01.01. zwischen 00:00 und 01:00 Uhr abgeholt werden.",
+          ? "Du kommst zu spät, die Belohnung kann nicht mehr abgeholt werden."
+          : "Musst noch ein bisschen warten ;)",
         flags: MessageFlags.Ephemeral,
       });
     }
@@ -181,7 +181,7 @@ export async function silvester2026(client) {
     const data = await dbGet("economy", key);
     if (data?.claimed) {
       return interaction.reply({
-        content: "Du hast dein Silvester-Geschenk bereits abgeholt.",
+        content: "Du hast deine Silvester-Belohnung bereits abgeholt.",
         flags: MessageFlags.Ephemeral,
       });
     }
@@ -198,7 +198,7 @@ export async function silvester2026(client) {
       await logInventory(userId, getTradeItemName("newYearCookie"), 1, "plus", "Silvester 2026");
       await dbSet("economy", key, { claimed: now });
       await interaction.reply({
-        content: "🎆 **Frohes neues Jahr!** Du hast **1.000 XP**, **5.000 Kekse** und **1x Silvester-Keks 2026** erhalten!",
+        content: "🎆 **Frohes Neues!** Du hast **1.000 XP**, **5.000 Kekse** und **1x Silvester-Keks 2026** erhalten!",
         flags: MessageFlags.Ephemeral,
       });
     } catch (error) {
