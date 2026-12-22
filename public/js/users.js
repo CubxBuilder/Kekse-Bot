@@ -35,7 +35,8 @@
             return `<button class="act-btn ${cls || ""}" ${can("alt-add") ? "" : "disabled"} onclick="${onclick}">${label}</button>`;
         }
         function altRow(id, role, buttons) {
-            return `<div class="alt-row"><span class="alt-name"><b>${escapeHTML(userLabel(id))}</b> <span style="color:var(--text-muted);">${role}</span></span><span class="act-row"><button class="act-btn" onclick="openUserModal('${id}')">Verwalten</button>${buttons || ""}</span></div>`;
+            const safeId = escapeHTML(String(id ?? ""));
+            return `<div class="alt-row"><span class="alt-name"><b>${escapeHTML(userLabel(id))}</b> <span style="color:var(--text-muted);">${role}</span></span><span class="act-row"><button class="act-btn" onclick="openUserModal('${safeId}')">Verwalten</button>${buttons || ""}</span></div>`;
         }
         function renderAltBox(u) {
             const ids = u.altIds || [];
@@ -302,7 +303,9 @@
             });
             const logHtml = activeKind ? activeKind.render(u.userId) : "";
             const tabs = LOG_KINDS.map(function (k) {
-                return `<button class="log-toggle-btn ${k.id === openKind ? "active" : ""}" onclick="toggleUserLogs('${u.userId}', '${k.id}')">${k.label}</button>`;
+                const safeUserId = escapeHTML(String(u.userId ?? ""));
+                const safeKindId = escapeHTML(String(k.id ?? ""));
+                return `<button class="log-toggle-btn ${k.id === openKind ? "active" : ""}" onclick="toggleUserLogs('${safeUserId}', '${safeKindId}')">${k.label}</button>`;
             }).join("");
             const b = [];
             b.push(
@@ -333,7 +336,7 @@
                     <div class="log-tabs">${tabs}</div>
                     <div id="logs-container-${u.userId}" class="tx-container ${openKind ? "open" : ""}" style="margin-top:5px;">${logHtml}</div>
                 </td>
-                <td data-label="Aktionen" style="padding:8px;"><button class="act-btn" onclick="openUserModal('${u.userId}')">Verwalten</button></td>`;
+                <td data-label="Aktionen" style="padding:8px;"><button class="act-btn" onclick="openUserModal('${escapeHTML(String(u.userId ?? ""))}')">Verwalten</button></td>`;
         }
         function syncRows(users) {
             const tbody = $("accounts-list");
