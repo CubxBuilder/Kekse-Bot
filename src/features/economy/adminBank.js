@@ -380,11 +380,6 @@ export async function postShopPanel(guild, setupId, description) {
         inline: true,
       },
       {
-        name: "\u200b",
-        value: "\u200b",
-        inline: true,
-      },
-      {
         name: "🥠 Glückskeks",
         value: "`100 Kekse (Basispreis)`",
         inline: true,
