@@ -1,10 +1,10 @@
-import { exec } from "child_process";
+import { execFile } from "child_process";
 import util from "util";
 import { client } from "../../core/client.js";
 import { config } from "../../core/config.js";
 import { noop } from "../../core/constants.js";
 import { replyEphemeral } from "./moderation.js";
-const execPromise = util.promisify(exec);
+const execFileAsync = util.promisify(execFile);
 async function startSystemCommand(ctx) {
   const sub = ctx.sub;
   if (!sub || !["restart", "update", "stop"].includes(sub)) {
@@ -14,32 +14,30 @@ async function startSystemCommand(ctx) {
     await ctx.cleanup();
     if (sub === "restart") {
       const statusMsg = await ctx.send("Bot wird neu gestartet...");
-      await statusMsg.edit("Bot wurde neu gestartet.");
+      const { stdout } = await execFileAsync("pm2", ["restart", "Kekse-Bot"]);
+      console.log(stdout);
+      await statusMsg.edit("Bot wurde neu gestartet.").catch(noop);
       setTimeout(function () {
         statusMsg.delete().catch(noop);
       }, 3000);
-      const { stdout } = await execPromise("pm2 restart Kekse-Bot");
-      console.log(stdout);
     } else if (sub === "update") {
       const statusMsg = await ctx.send("Update wird durchgeführt...");
-      const { stdout: gitOut } = await execPromise("git pull");
+      const { stdout: gitOut } = await execFileAsync("git", ["pull", "--ff-only"]);
       console.log(gitOut);
-      await statusMsg.edit("Update wurde durchgeführt.");
+      await statusMsg.edit("Update wurde durchgeführt. Starte neu...");
+      const { stdout: pm2Out } = await execFileAsync("pm2", ["restart", "Kekse-Bot"]);
+      console.log(pm2Out);
       setTimeout(function () {
         statusMsg.delete().catch(noop);
       }, 3000);
-      const { stdout: pm2Out } = await execPromise(
-        "pm2 restart Kekse-Bot && pm2 status",
-      );
-      console.log(pm2Out);
     } else if (sub === "stop") {
       const statusMsg = await ctx.send("Bot wird gestoppt...");
-      await statusMsg.edit("Bot wurde gestoppt.");
+      const { stdout } = await execFileAsync("pm2", ["stop", "Kekse-Bot"]);
+      console.log(stdout);
+      await statusMsg.edit("Bot wurde gestoppt.").catch(noop);
       setTimeout(function () {
         statusMsg.delete().catch(noop);
       }, 3000);
-      const { stdout } = await execPromise("pm2 stop Kekse-Bot");
-      console.log(stdout);
     }
   } catch (error) {
     console.error(error);
