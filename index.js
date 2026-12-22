@@ -25,6 +25,7 @@ import { initReminder } from "./src/features/community/reminders.js";
 import { initVoiceChannels, setupVoiceModToggle } from "./src/features/community/voice.js";
 import { initInviteTracker, startVoiceXpTracker, syncExistingUsers } from "./src/features/community/xpInvites.js";
 import { loadAltAccounts } from "./src/features/economy/bank.js";
+import { processDailyPuffers } from "./src/features/economy/daily.js";
 import { initEconomySystem } from "./src/features/economy/economySystem.js";
 import { initGoldenCookie } from "./src/features/economy/goldenCookie.js";
 import { initInventory } from "./src/features/economy/inventory.js";
@@ -112,6 +113,10 @@ client.once("clientReady", async () => {
     checkShopExpirations().catch(console.error);
     setInterval(function () {
       checkShopExpirations().catch(console.error);
+    }, 30000);
+    processDailyPuffers().catch(console.error);
+    setInterval(function () {
+      processDailyPuffers().catch(console.error);
     }, 30000);
     wage().catch(console.error);
     initBugReport(client);
