@@ -98,7 +98,6 @@ client.once("clientReady", async () => {
     initAuditLogs(client);
     clear(client);
     initMembers(client);
-    await initTicketArchive(app, getTickData, setTickData);
     startRetentionCleanup();
     await initEconomySystem(client);
     initAdminFun(client);
@@ -128,9 +127,6 @@ client.once("clientReady", async () => {
   } catch (err) {
     console.error("Kritischer Fehler beim Initialisieren:", err);
   }
-  app.use((req, res) => {
-    res.status(404).sendFile(path.join(ROOT_DIR, "public", "404.html"));
-  });
   try {
     const CUSTOM_BUTTON_ID = "toggle_voice_lock";
     const voiceChannel = await client.channels.fetch(config.channels.modVoice);
@@ -168,8 +164,12 @@ client.once("clientReady", async () => {
 client.setMaxListeners(50);
 client.on("error", console.error);
 client.on("warn", console.warn);
-startDashboardServer();
 dbConnection.then(async () => {
+  await initTicketArchive(app, getTickData, setTickData);
+  app.use((req, res) => {
+    res.status(404).sendFile(path.join(ROOT_DIR, "public", "404.html"));
+  });
+  startDashboardServer();
   await deploySlashCommands();
   client.login(process.env.BOT_TOKEN);
 });
