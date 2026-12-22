@@ -335,11 +335,6 @@ export async function postShopPanel(guild, setupId, description) {
         inline: true,
       },
       {
-        name: "\u200b",
-        value: "\u200b",
-        inline: true,
-      },
-      {
         name: "⚡ Counting XP Booster (30 Min)",
         value: "`5.000 Kekse (Basispreis)`",
         inline: true,
@@ -350,11 +345,6 @@ export async function postShopPanel(guild, setupId, description) {
         inline: true,
       },
       {
-        name: "\u200b",
-        value: "\u200b",
-        inline: true,
-      },
-      {
         name: "✨ + XP (Rangsystem)",
         value: "`Individuell`",
         inline: true,
@@ -362,11 +352,6 @@ export async function postShopPanel(guild, setupId, description) {
       {
         name: "⬆️ Rang-Upgrade (Rangsystem)",
         value: "`Individuell`",
-        inline: true,
-      },
-      {
-        name: "\u200b",
-        value: "\u200b",
         inline: true,
       },
       {
