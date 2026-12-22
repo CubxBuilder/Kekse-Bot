@@ -390,8 +390,8 @@ export async function postShopPanel(guild, setupId, description) {
         inline: true,
       },
       {
-        name: "\u200b",
-        value: "\u200b",
+        name: "🗓️ Daily Puffer",
+        value: "`5.000 Kekse (Basispreis)`",
         inline: true,
       },
     )
@@ -437,9 +437,16 @@ export async function postShopPanel(guild, setupId, description) {
         .setStyle(ButtonStyle.Secondary),
     ),
   );
+  const row4 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("shop_dailyPuffer")
+      .setLabel("Daily Puffer")
+      .setEmoji("🗓️")
+      .setStyle(ButtonStyle.Secondary),
+  );
   await shopChannel.send({
     embeds: [shopEmbed],
-    components: [row1, row2, row3],
+    components: [row1, row2, row3, row4],
   });
   console.log(`Neuer Shop erstellt (setup_${setupId})`);
   return true;
