@@ -101,11 +101,12 @@ export async function tryTransfer(fromId, toId, amount, description) {
 }
 export function getTradeItemName(type) {
   if (type === "christmasCookie") return "Weihnachts-Keks 2026";
+  if (type === "newYearCookie") return "Silvester-Keks 2026";
   return SHOP_CATALOG[type] ? SHOP_CATALOG[type].name : type;
 }
 function getTradeItemTypes() {
   return Object.keys(SHOP_CATALOG)
-    .concat("christmasCookie")
+    .concat("christmasCookie", "newYearCookie")
     .filter(function (type) {
       return !TRADE_BLOCKED_ITEMS.includes(type);
     });
