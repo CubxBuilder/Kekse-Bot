@@ -147,7 +147,3 @@ export function filterArchives(predicate) {
   archives = archives.filter(predicate);
   return archives;
 }
-export function filterArchives(predicate) {
-  archives = archives.filter(predicate);
-  return archives;
-}
