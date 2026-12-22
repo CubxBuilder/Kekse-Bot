@@ -133,11 +133,19 @@ export async function archiveTicket(
   }
 }
 export async function deleteArchivedTicket(id, closedAt, setTickDataFn) {
+  const stored = (await getTickData("archive_list")) || {};
+  if (Array.isArray(stored.archive)) {
+    archives = stored.archive;
+  }
   const index = archives.findIndex((t) => t.id === id && t.closedAt === closedAt);
   if (index === -1) return null;
   const removed = archives.splice(index, 1)[0];
   await setTickDataFn("archive_list", { archive: archives });
   return removed;
+}
+export function filterArchives(predicate) {
+  archives = archives.filter(predicate);
+  return archives;
 }
 export function filterArchives(predicate) {
   archives = archives.filter(predicate);
