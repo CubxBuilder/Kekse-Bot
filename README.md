@@ -55,8 +55,6 @@ Der Kekse-Bot ist ein Discord-Bot, der speziell für den Discord-Server [Cookiev
 | `scripts/restore.mjs` | Backup-Wiederherstellung mit Safety-Snapshot und Rollback |
 | `public/` | Web-Dashboard (HTML, CSS, modulare JS-Dateien, Fehlerseiten & Datenschutzerklärung) → https://kekse-bot.de |
 | `package.json` | Projektkonfiguration und Abhängigkeiten |
-| `.env.example` | Übersicht der benötigten Umgebungsvariablen |
-| `config.example.json` | Beispielstruktur der Server-Konfiguration (IDs für Kanäle, Rollen & Sysadmin) |
 
 ## Externe Funktionen
 
