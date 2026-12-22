@@ -76,7 +76,7 @@ export const SHOP_CATALOG = {
   dailyPuffer: {
     roleId: null,
     name: "Daily Puffer",
-    info: "Puffert 1x deine Daily-Streak für den nächsten Tag",
+    info: "Puffert 1x deine Daily-Streak",
     duration: null,
     price: 5000,
   },
@@ -185,7 +185,7 @@ async function activateInventoryItem(member, type) {
     );
     return {
       ok: true,
-      text: `**${item.name}** wurde eingelöst und gilt für morgen (**${formatDayKey(targetDay)}**). Er wird bei Tagesbeginn aufgebraucht: keine Daily-Belohnung und keine Streak-Erhöhung, deine Streak bleibt aber erhalten.`,
+      text: `**${item.name}** wurde für den **${formatDayKey(targetDay)}** eingelöst.`,
     };
   }
   if (item.roleId && !item.duration && member.roles.cache.has(item.roleId)) {
