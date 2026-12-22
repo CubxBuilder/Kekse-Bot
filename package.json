@@ -1,6 +1,6 @@
 {
   "name": "kekse-bot",
-  "version": "3.2.3",
+  "version": "3.4.15",
   "private": true,
   "type": "module",
   "main": "index.js",
