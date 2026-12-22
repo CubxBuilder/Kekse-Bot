@@ -73,20 +73,10 @@
             }
             list.innerHTML = tickets
                 .map(
-                    (t) => `
-					<div class="ticket-entry" data-id="${t.id}" id="ticket-${t.id}">
-						<button class="ticket-btn" onclick="toggleTicket('${t.id}')">
-							<div class="ticket-meta">
-								<span class="ticket-name">${escapeHTML(t.name)}</span>
-								<span class="ticket-info">${t.createdBy ? `Erstellt von ${escapeHTML(t.createdBy)}` : `Geschlossen von ${escapeHTML(t.closedBy)}`} · ${fmtDate(t.closedAt)}</span>
-							</div>
-							<span class="ticket-count">${t.messageCount} Nachrichten</span>
-							<span class="chevron">▼</span>
-						</button>
-						<div class="ticket-body">${ticketDeleteButton(t)}
-							${t.messages.map(renderMsg).join("") || `<div class="no-tickets">Keine Nachrichten.</div>`}
-						</div>
-					</div>`,
+                    (t) => {
+                        const safeId = escapeHTML(String(t.id ?? ""));
+                        return `					<div class="ticket-entry" data-id="${safeId}" id="ticket-${safeId}">						<button class="ticket-btn" onclick="toggleTicket('${safeId}')">							<div class="ticket-meta">								<span class="ticket-name">${escapeHTML(t.name)}</span>								<span class="ticket-info">${t.createdBy ? `Erstellt von ${escapeHTML(t.createdBy)}` : `Geschlossen von ${escapeHTML(t.closedBy)}`} · ${fmtDate(t.closedAt)}</span>							</div>							<span class="ticket-count">${t.messageCount} Nachrichten</span>							<span class="chevron">▼</span>						</button>						<div class="ticket-body">${ticketDeleteButton(t)}							${t.messages.map(renderMsg).join("") || `<div class="no-tickets">Keine Nachrichten.</div>`}						</div>					</div>`;
+                    },
                 )
                 .join("");
         }
@@ -97,7 +87,9 @@
         function checkUrlHash() {
             const hash = window.location.hash;
             if (!hash || !hash.startsWith("#ticket-")) return;
-            const targetElement = document.querySelector(hash);
+            const targetId = hash.slice(1);
+            if (!/^ticket-[A-Za-z0-9_-]+$/.test(targetId)) return;
+            const targetElement = document.getElementById(targetId);
             $("ticket-archive").classList.remove("collapsed");
             if (targetElement) {
                 if (!targetElement.classList.contains("open"))
