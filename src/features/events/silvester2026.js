@@ -25,7 +25,7 @@ export async function silvester2026(client) {
   const CUSTOM_ID = "silvester2026_claim";
   const MAX_TIMEOUT = 2147483647;
   const formatCountdown = (now) => {
-    if (now < START_AT) return "##:##";
+    if (now < START_AT) return "\\#\\#:\\#\\#";
     const remaining = Math.max(0, Math.floor((OPEN_AT - now) / 1000));
     const hours = String(Math.floor(remaining / 3600)).padStart(2, "0");
     const minutes = String(Math.floor((remaining % 3600) / 60)).padStart(2, "0");
