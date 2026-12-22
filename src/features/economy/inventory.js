@@ -92,6 +92,7 @@ export function normalizeInventory(raw) {
     inv.items[type] = Math.max(0, count);
   }
   inv.items.christmasCookie = Math.max(0, Number(source.items?.christmasCookie) || 0);
+  inv.items.newYearCookie = Math.max(0, Number(source.items?.newYearCookie) || 0);
   return inv;
 }
 let inventoryQueue = Promise.resolve();
@@ -317,6 +318,9 @@ async function buildInventoryView(member) {
   }
   if (inv.items.christmasCookie > 0) {
     ownedLines.push(`${formatNumber(inv.items.christmasCookie)}x **Weihnachts-Keks 2026**`);
+  }
+  if (inv.items.newYearCookie > 0) {
+    ownedLines.push(`${formatNumber(inv.items.newYearCookie)}x **Silvester-Keks 2026**`);
   }
   const embed = new EmbedBuilder()
     .setColor(EMBED_COLOR)
