@@ -159,7 +159,7 @@ export function startBackupRestore(file) {
         "pm2",
         [
           "start",
-          path.join(ROOT_DIR, "restore.mjs"),
+          path.join(ROOT_DIR, "scripts", "restore.mjs"),
           "--name",
           RESTORE_PROCESS,
           "--no-autorestart",
