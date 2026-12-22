@@ -11,6 +11,7 @@
             vip: "VIP-Rolle (7d)",
             charred: "Verkohlter Keks",
             compliment: "Glückskeks",
+            dailyPuffer: "Daily Puffer",
             christmasCookie: "Weihnachts-Keks 2026",
         };
         function inventoryName(type) {
@@ -292,6 +293,11 @@
             });
             if (inv && inv.charredActive) {
                 active.push(`<div>Verkohlter Keks<b>aktiv (schützt vor !steal)</b></div>`);
+            }
+            if (u.dailyPufferFor) {
+                const parts = String(u.dailyPufferFor).split("-");
+                const formatted = parts.length === 3 ? `${parts[2]}.${parts[1]}.${parts[0]}` : u.dailyPufferFor;
+                active.push(`<div>Daily Puffer<b>aktiv für ${escapeHTML(formatted)}</b></div>`);
             }
             return `<div class="act-group"><h4>Inventar</h4>${owned.length ? `<div class="info-grid">${owned.join("")}</div>` : emptyLog("Das Inventar ist leer.")}</div>
                 <div class="act-group"><h4>Aktivierte Items</h4>${active.length ? `<div class="info-grid">${active.join("")}</div>` : emptyLog("Keine aktiven Items.")}</div>`;
