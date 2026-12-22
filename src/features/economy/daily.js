@@ -31,7 +31,7 @@ const DAILY_REWARD_ITEMS = [
   "compliment",
   "xp",
 ];
-function berlinDayKey(date) {
+export function berlinDayKey(date) {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: TIMEZONE,
     year: "numeric",
@@ -41,6 +41,15 @@ function berlinDayKey(date) {
   const map = {};
   for (const part of parts) map[part.type] = part.value;
   return `${map.year}-${map.month}-${map.day}`;
+}
+export function addDays(key, days) {
+  const [year, month, day] = key.split("-").map(Number);
+  const d = new Date(Date.UTC(year, month - 1, day + days));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+}
+export function formatDayKey(key) {
+  const [year, month, day] = key.split("-");
+  return `${day}.${month}.${year}`;
 }
 function dayNumber(key) {
   const [year, month, day] = key.split("-").map(Number);
@@ -72,12 +81,69 @@ function pickRandomDailyItemKey() {
     Math.floor(Math.random() * DAILY_REWARD_ITEMS.length)
   ];
 }
+export function applyDueDailyPuffer(data, today = berlinDayKey()) {
+  const daily =
+    data && data.daily && typeof data.daily === "object" ? data.daily : null;
+  if (!daily || typeof daily.pufferFor !== "string") {
+    return { consumed: false };
+  }
+  if (daily.pufferFor > today) {
+    return { consumed: false };
+  }
+  const targetDay = daily.pufferFor;
+  delete daily.pufferFor;
+  daily.pufferUsedOn = targetDay;
+  if (typeof daily.last === "string") {
+    daily.last = addDays(daily.last, 1);
+  }
+  return { consumed: true, targetDay, newLast: daily.last || null };
+}
+export async function processDailyPuffers() {
+  try {
+    const today = berlinDayKey();
+    const StorageModel = mongoose.model("BotStorage");
+    const docs = await StorageModel.find(
+      {
+        namespace: "economy",
+        key: /^\d+$/,
+        "value.daily.pufferFor": { $lte: today },
+      },
+      { key: 1 },
+    ).lean();
+    for (const doc of docs) {
+      await withUserLock(doc.key, async function () {
+        const data = await getEcoData(doc.key);
+        const result = applyDueDailyPuffer(data, today);
+        if (!result.consumed) return;
+        await setEcoData(doc.key, data);
+        console.log(
+          `<@${doc.key}>: Daily Puffer für ${formatDayKey(result.targetDay)} aufgebraucht (letztes Daily -> ${result.newLast ? formatDayKey(result.newLast) : "-"}).`,
+        );
+      }).catch(function (err) {
+        console.error(
+          `Fehler beim Aufbrauchen des Daily Puffers (${doc.key}):`,
+          err,
+        );
+      });
+    }
+  } catch (err) {
+    console.error("Fehler beim Prüfen der Daily Puffer:", err);
+  }
+}
 export function getDailyStatus(data) {
   const now = new Date();
   const today = berlinDayKey(now);
   const daily =
     data && data.daily && typeof data.daily === "object" ? data.daily : {};
-  const last = typeof daily.last === "string" ? daily.last : null;
+  let last = typeof daily.last === "string" ? daily.last : null;
+  let pufferFor = typeof daily.pufferFor === "string" ? daily.pufferFor : null;
+  let pufferUsedOn =
+    typeof daily.pufferUsedOn === "string" ? daily.pufferUsedOn : null;
+  if (pufferFor && pufferFor <= today) {
+    pufferUsedOn = pufferFor;
+    pufferFor = null;
+    if (last) last = addDays(last, 1);
+  }
   const gap = last ? dayNumber(today) - dayNumber(last) : null;
   const legacyToday = Object.values(
     (data && data.claimedDailies) || {},
@@ -90,6 +156,8 @@ export function getDailyStatus(data) {
     atRisk: gap === 1,
     streak,
     best: Math.max(Number(daily.best) || 0, streak),
+    pufferFor,
+    bufferedToday: pufferUsedOn === today && gap === 0,
   };
 }
 export function claimDaily(member) {
@@ -98,8 +166,21 @@ export function claimDaily(member) {
     const accountError = await getAccountError(member);
     if (accountError) return { ok: false, text: accountError };
     const data = (await getEcoData(userId)) || {};
+    const pufferResult = applyDueDailyPuffer(data);
+    if (pufferResult.consumed) {
+      await setEcoData(userId, data);
+      console.log(
+        `<@${userId}>: Daily Puffer für ${formatDayKey(pufferResult.targetDay)} aufgebraucht (letztes Daily -> ${pufferResult.newLast ? formatDayKey(pufferResult.newLast) : "-"}).`,
+      );
+    }
     const status = getDailyStatus(data);
     if (status.claimedToday) {
+      if (status.bufferedToday) {
+        return {
+          ok: false,
+          text: "Dein **Daily Puffer** wurde für heute aufgebraucht. Es gibt heute keine Daily-Belohnung, deine Streak bleibt aber erhalten! Versuche es nach 00:00 Uhr (Berliner Zeit) erneut.",
+        };
+      }
       return {
         ok: false,
         text: "Du hast deine täglichen Kekse bereits abgeholt! Versuche es nach 00:00 Uhr (Berliner Zeit) erneut.",
@@ -115,6 +196,7 @@ export function claimDaily(member) {
       streak,
       last: status.today,
       best: Math.max(status.best, streak),
+      ...(status.pufferFor ? { pufferFor: status.pufferFor } : {}),
     };
     await setEcoData(userId, data);
     await addBalance(userId, amount, `Daily (Streak ${streak})`);
@@ -209,9 +291,16 @@ export function buildStreakEmbed(member, data) {
     DAILY_BONUS_STEP_DAYS - (status.streak % DAILY_BONUS_STEP_DAYS);
   const toItem =
     DAILY_ITEM_STEP_DAYS - (status.streak % DAILY_ITEM_STEP_DAYS);
-  let today = status.claimedToday ? "Bereits abgeholt" : "Noch nicht abgeholt";
+  let today = status.bufferedToday
+    ? "Durch Daily Puffer geschützt (keine Belohnung, Streak bleibt erhalten)"
+    : status.claimedToday
+      ? "Bereits abgeholt"
+      : "Noch nicht abgeholt";
   if (status.atRisk && !status.claimedToday) {
     today += " (hol es heute ab, sonst bricht deine Streak ab)";
+  }
+  if (status.pufferFor) {
+    today += `\nDaily Puffer aktiv für **${formatDayKey(status.pufferFor)}**`;
   }
   const roleText = member.roles.cache.has(config.roles.daily)
     ? `Erreicht: <@&${config.roles.daily}>`
