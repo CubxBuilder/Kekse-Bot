@@ -349,8 +349,8 @@ if (
     "invlog_" + userId,
     "xplog_" + userId,
     "advent2026_" + userId,
-  ])
-) {
+    "silvester2026_" + userId,
+  ])) {
   parts.push("Konto, Transaktionen und Inventar");
 }
   if (await deleteStorageKeys("xp", [userId])) parts.push("XP und Rang");
