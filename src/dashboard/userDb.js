@@ -122,6 +122,7 @@ export async function buildUserDatabase(guild) {
       accountActive: hasAccount && !eco.blocked,
       warns: warnsMap[id] || [],
       activeItems: getActiveItems(member, id, expirations),
+      dailyPufferFor: eco.daily?.pufferFor || null,
       altIds: altNetworks[id] || [],
       altMain: altAccountMap[id] || null,
       altIsMain: mainIds.has(id),
