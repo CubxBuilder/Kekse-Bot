@@ -11,7 +11,13 @@ import { config } from "../../core/config.js";
 import { ACCOUNT_BLOCKED_TEXT, EMBED_COLOR, noop } from "../../core/constants.js";
 import { dbGet, dbSet } from "../../core/database.js";
 import { withUserLock } from "../../core/locks.js";
-import { getEcoData, logInventory, removeBalance } from "./bank.js";
+import { getEcoData, logInventory, removeBalance, setEcoData } from "./bank.js";
+import {
+  addDays,
+  applyDueDailyPuffer,
+  formatDayKey,
+  getDailyStatus,
+} from "./daily.js";
 import { formatNumber, getItemPrice, sendPurchaseReceipt } from "./shop.js";
 import { getAccountError } from "./trade.js";
 import { denyReply, replyEphemeral } from "../moderation/moderation.js";
@@ -67,6 +73,13 @@ export const SHOP_CATALOG = {
     duration: null,
     price: 100,
   },
+  dailyPuffer: {
+    roleId: null,
+    name: "Daily Puffer",
+    info: "Puffert 1x deine Daily-Streak für den nächsten Tag",
+    duration: null,
+    price: 5000,
+  },
 };
 export function normalizeInventory(raw) {
   const source = raw && typeof raw === "object" ? raw : {};
@@ -113,6 +126,68 @@ async function activateInventoryItem(member, type) {
   const item = SHOP_CATALOG[type];
   if (!item) return { ok: false, text: "Dieses Item existiert nicht." };
   const userId = member.id;
+  if (type === "dailyPuffer") {
+    const ecoData = (await getEcoData(userId)) || {};
+    const consumed = applyDueDailyPuffer(ecoData);
+    if (consumed.consumed) {
+      await setEcoData(userId, ecoData);
+      console.log(
+        `<@${userId}>: Daily Puffer für ${formatDayKey(consumed.targetDay)} aufgebraucht (letztes Daily -> ${consumed.newLast ? formatDayKey(consumed.newLast) : "-"}).`,
+      );
+    }
+    const status = getDailyStatus(ecoData);
+    if (status.pufferFor) {
+      return {
+        ok: false,
+        text: `Für **${formatDayKey(status.pufferFor)}** ist bereits ein **${item.name}** aktiv.`,
+      };
+    }
+    if (status.streak <= 0) {
+      return {
+        ok: false,
+        text: "Du hast aktuell keine aktive Daily-Streak, die gepuffert werden könnte.",
+      };
+    }
+    const takenDaily = await updateInventory(userId, function (inv) {
+      if (inv.items[type] < 1) return false;
+      inv.items[type] -= 1;
+      return true;
+    });
+    if (!takenDaily) {
+      return { ok: false, text: "Du besitzt dieses Item nicht (mehr)." };
+    }
+    const targetDay = addDays(status.today, 1);
+    ecoData.daily = {
+      ...(ecoData.daily || {}),
+      pufferFor: targetDay,
+    };
+    try {
+      await setEcoData(userId, ecoData);
+    } catch (error) {
+      console.error("Fehler beim Aktivieren des Daily Puffers:", error);
+      await updateInventory(userId, function (inv) {
+        inv.items[type] += 1;
+      });
+      return {
+        ok: false,
+        text: "Das Item konnte nicht eingelöst werden.",
+      };
+    }
+    console.log(
+      `<@${userId}> hat ${item.name} eingelöst (für ${formatDayKey(targetDay)}).`,
+    );
+    await logInventory(
+      userId,
+      item.name,
+      1,
+      "minus",
+      `Eingelöst (für ${formatDayKey(targetDay)})`,
+    );
+    return {
+      ok: true,
+      text: `**${item.name}** wurde eingelöst und gilt für morgen (**${formatDayKey(targetDay)}**). Er wird bei Tagesbeginn aufgebraucht: keine Daily-Belohnung und keine Streak-Erhöhung, deine Streak bleibt aber erhalten.`,
+    };
+  }
   if (item.roleId && !item.duration && member.roles.cache.has(item.roleId)) {
     return { ok: false, text: `**${item.name}** ist bereits aktiv.` };
   }
@@ -206,6 +281,7 @@ async function activateInventoryItem(member, type) {
 async function buildInventoryView(member) {
   const inv = await readInventory(member.id);
   const expirations = (await dbGet("shop", "expirations")) || {};
+  const dailyStatus = getDailyStatus(await getEcoData(member.id));
   const activeLines = [];
   const ownedLines = [];
   const options = [];
@@ -223,6 +299,11 @@ async function buildInventoryView(member) {
     }
     if (type === "charred" && inv.charredActive) {
       activeLines.push(`**${item.name}** | aktiv (schützt 1x vor !steal)`);
+    }
+    if (type === "dailyPuffer" && dailyStatus.pufferFor) {
+      activeLines.push(
+        `**${item.name}** | aktiv für **${formatDayKey(dailyStatus.pufferFor)}**`,
+      );
     }
     const count = inv.items[type];
     if (count > 0) {
