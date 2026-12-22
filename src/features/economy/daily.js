@@ -9,11 +9,11 @@ import {
 } from "../../core/constants.js";
 import { withUserLock } from "../../core/locks.js";
 import { countingData } from "../community/counting.js";
+import { addXP } from "../community/xpInvites.js";
 import { addBalance, getEcoData, logInventory, setEcoData } from "./bank.js";
 import { SHOP_CATALOG, updateInventory } from "./inventory.js";
 import { formatNumber } from "./shop.js";
 import { getAccountError } from "./trade.js";
-import { addXP } from "../community/xpInvites.js";
 const DAILY_BASE = 100;
 const DAILY_BONUS_STEP_DAYS = 7;
 const DAILY_BONUS_PER_STEP = 100;
@@ -21,6 +21,7 @@ const DAILY_ROLE_STREAK = 100;
 const DAILY_MULTIPLIER_MEMBER = 2;
 const DAILY_MULTIPLIER_TEAM = 3;
 const DAILY_ITEM_STEP_DAYS = 5;
+const DAILY_XP_REWARD = 250;
 const DAILY_REWARD_ITEMS = [
   "giveaway",
   "xp30",
@@ -28,7 +29,7 @@ const DAILY_REWARD_ITEMS = [
   "puffer",
   "charred",
   "compliment",
-  "xp"
+  "xp",
 ];
 function berlinDayKey(date) {
   const parts = new Intl.DateTimeFormat("en-GB", {
@@ -117,30 +118,34 @@ export function claimDaily(member) {
     };
     await setEcoData(userId, data);
     await addBalance(userId, amount, `Daily (Streak ${streak})`);
-    let rewardItem = null;
+    let rewardLog = null;
+    let rewardMessage = null;
     if (streak % DAILY_ITEM_STEP_DAYS === 0) {
       const rewardType = pickRandomDailyItemKey();
-      const item = SHOP_CATALOG[rewardType];
-      if (item) {
-        try {
-          if (item == "xp") {
-            await addXP(userId, 250, client, "Daily Reward");
-          } else {
+      try {
+        if (rewardType === "xp") {
+          await addXP(userId, DAILY_XP_REWARD, member.client, "Daily Reward");
+          rewardLog = `${formatNumber(DAILY_XP_REWARD)} XP`;
+          rewardMessage = `Bonus-Item (${dayLabel(streak)} Streak): **+${formatNumber(DAILY_XP_REWARD)} XP** wurden dir gutgeschrieben!`;
+        } else {
+          const item = SHOP_CATALOG[rewardType];
+          if (item) {
             await updateInventory(userId, function (inv) {
               inv.items[rewardType] += 1;
             });
             await logInventory(
-            userId,
-            item.name,
-            1,
-            "plus",
-            `Daily-Streak (${dayLabel(streak)})`,
-          );
-          rewardItem = item;
+              userId,
+              item.name,
+              1,
+              "plus",
+              `Daily-Streak (${dayLabel(streak)})`,
+            );
+            rewardLog = item.name;
+            rewardMessage = `Bonus-Item (${dayLabel(streak)} Streak): **1x ${item.name}** wurde in dein \`!inventory\` gelegt!`;
           }
-        } catch (err) {
-          console.error("Fehler beim Vergeben des Daily-Items:", err);
         }
+      } catch (err) {
+        console.error("Fehler beim Vergeben des Daily-Items:", err);
       }
     }
     let gotRole = false;
@@ -153,7 +158,7 @@ export function claimDaily(member) {
         .then(returnTrue, returnFalse);
     }
     console.log(
-      `<@${userId}> hat seine täglichen Kekse abgeholt (${formatNumber(amount)} Kekse, Streak ${streak}${rewardItem ? `, Item: ${rewardItem.name}` : ""}).`,
+      `<@${userId}> hat seine täglichen Kekse abgeholt (${formatNumber(amount)} Kekse, Streak ${streak}${rewardLog ? `, Reward: ${rewardLog}` : ""}).`,
     );
     const bonus = base - DAILY_BASE;
     let calculation = `${DAILY_BASE} Basis`;
@@ -168,10 +173,8 @@ export function claimDaily(member) {
         `Deine vorherige Streak (${dayLabel(previousStreak)}) ist leider abgebrochen.`,
       );
     }
-    if (rewardItem) {
-      lines.push(
-        `Bonus-Item (${dayLabel(streak)} Streak): **1x ${rewardItem.name}** wurde in dein \`!inventory\` gelegt!`,
-      );
+    if (rewardMessage) {
+      lines.push(rewardMessage);
     }
     if (gotRole) {
       lines.push(
