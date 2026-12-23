@@ -51,6 +51,7 @@ import { initRules } from "./src/features/utility/rules.js";
 import { search } from "./src/features/utility/search.js";
 import { initVerification } from "./src/features/utility/verification.js";
 import { checkShopExpirations, startRetentionCleanup, updateLeftUsers } from "./src/retention/cleanup.js";
+import "./src/commands/slashHandler.js";
 import "./src/dashboard/routes.js";
 client.on("guildMemberRemove", async function (member) {
   if (member.guild.id !== GUILD_ID || member.user.bot) return;
