@@ -309,7 +309,7 @@ async function activateBoosterChoice(member, boosterType) {
       ok: true,
       booster,
       expiresAt,
-      text: `**${booster.emoji} ${booster.name} (2x)** wurde für alle aktiviert! Läuft <t:${stamp}:R> ab.`,
+      text: `**${booster.emoji} ${booster.name}** wurde für alle aktiviert! Läuft <t:${stamp}:R> ab.`,
     };
   } catch (error) {
     console.error("Fehler beim Aktivieren des Boosters:", error);
@@ -368,7 +368,7 @@ async function buildInventoryView(member) {
   for (const [key, info] of Object.entries(BOOSTER_TYPES)) {
     if (serverBoosters[key]) {
       const stamp = Math.floor(serverBoosters[key] / 1000);
-      activeLines.push(`**${info.name} (2x)** | läuft <t:${stamp}:R> ab (<t:${stamp}:f>)`);
+      activeLines.push(`**${info.name}** | läuft <t:${stamp}:R> ab (<t:${stamp}:f>)`);
     }
   }
   for (const [type, item] of Object.entries(SHOP_CATALOG)) {
