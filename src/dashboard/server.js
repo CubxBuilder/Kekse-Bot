@@ -4,11 +4,8 @@ import fs from "fs";
 import https from "https";
 import path from "path";
 import { ROOT_DIR } from "../core/constants.js";
-
 export const app = express();
-
 app.use(compression());
-
 app.use(
   express.static(path.join(ROOT_DIR, "public"), {
     maxAge: "1d",
@@ -17,25 +14,19 @@ app.use(
     },
   }),
 );
-
 app.get("/permission", (req, res) => {
   res.sendFile(path.join(ROOT_DIR, "public", "permission", "index.html"));
 });
-
 app.get("/401", (req, res) => {
   res.sendFile(path.join(ROOT_DIR, "public", "401", "index.html"));
 });
-
 app.get("/400", (req, res) => {
   res.sendFile(path.join(ROOT_DIR, "public", "400", "index.html"));
 });
-
 app.get(["/Datenschutzerklärung", "/datenschutz"], (req, res) => {
   res.sendFile(path.join(ROOT_DIR, "public", "datenschutz", "index.html"));
 });
-
 const port = 5000;
-
 export function startDashboardServer() {
   const httpsOptions = {
     key: fs.readFileSync(process.env.SSL_KEY_PATH || "/etc/letsencrypt/live/kekse-bot.de/privkey.pem"),
