@@ -777,18 +777,18 @@ async function handleSlashCommand(interaction) {
       if (!durationMs) {
         return replyEphemeral(interaction, "Ungültige Dauer. Beispiele: 10m, 30m, 1h, 2std.");
       }
-      const expiresAt = await setServerBooster(type, durationMs);
+      const expiresAt = await setServerBooster(type, durationMs, { channelId: interaction.channelId, userId: user.id });
       const booster = BOOSTER_TYPES[type];
       const stamp = Math.floor(expiresAt / 1000);
       await sendActionLog(
         user,
         "Booster System",
         "Booster aktiviert",
-        `**${booster.emoji} ${booster.name} (2x)**\n**Dauer:** ${durationStr}\n**Läuft ab:** <t:${stamp}:R>`,
+        `**${booster.emoji} ${booster.name} **\n**Dauer:** ${durationStr}\n**Läuft ab:** <t:${stamp}:R>`,
       );
       console.log(`<@${user.id}> hat ${booster.name} für ${durationStr} aktiviert.`);
       return interaction.reply({
-        content: `${booster.emoji} **${booster.name} (2x)** wurde für **${durationStr}** aktiviert! Läuft <t:${stamp}:R> ab.`,
+        content: `${booster.emoji} **${booster.name}** wurde für **${durationStr}** aktiviert! Läuft <t:${stamp}:R> ab.`,
         allowedMentions: { parse: [] },
       });
     }
