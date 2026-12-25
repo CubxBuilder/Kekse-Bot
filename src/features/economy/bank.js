@@ -23,6 +23,7 @@ async function appendEconomyHistory(key, entry, limit) {
       },
       { upsert: true },
     );
+    invalidateStatsCache();
   } catch (err) {
     console.error(err);
   }
