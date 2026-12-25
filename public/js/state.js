@@ -26,6 +26,8 @@
             "remove-xp": 2,
             "add-kekse": 2,
             "remove-kekse": 2,
+            "add-item": 3,
+            "remove-item": 3,
         };
         Object.assign(ACTION_MIN, {
             "set-mc-name": 1,
@@ -143,6 +145,7 @@ const CONSOLE_SPEC = {
             msg: { actions: { send: ["channel", "text"], embed: ["channel", "text", "text", "color"], dm: ["member", "text"], reply: ["channel", "text", "text"], changelog: [] } },
             panel: { actions: { ticket: ["channel"], rules: ["channel"], verify: ["channel"], dashboard: ["channel"], daily: ["channel", "text", "text"] } },
             counting: { actions: { set: ["number"] } },
+            booster: { actions: { start: ["boosterType", "duration"], stop: ["boosterStopType"], status: [] } },
             ticket: { actions: { block: ["member", "number"] } },
 			alt: { actions: { add: ["user", "user"], main: ["user"], remove: ["user"] } },
             giveaway: { actions: { start: ["channel", "duration", "text", "text"], reroll: ["giveaway", "number"] } },
@@ -160,6 +163,8 @@ const CONSOLE_SPEC = {
             role: "Rollen",
             giveaway: "Giveaways",
             duration: "Dauer",
+            boosterType: "Booster",
+            boosterStopType: "Booster",
         };
         const CONSOLE_HINTS = {
             text: "Hier folgt ein Freitext.",
