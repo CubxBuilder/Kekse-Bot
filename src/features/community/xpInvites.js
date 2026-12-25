@@ -10,6 +10,7 @@ import {
   setXpData,
 } from "../../core/stores.js";
 import { logXp, logXpChange } from "../economy/bank.js";
+import { getBoosterMultiplier } from "../economy/boosters.js";
 export const ROLES_TIERS = [
   { id: config.roles.rank.neuankoemmling, needed: 50, name: "Neuankömmling" },
   { id: config.roles.rank.bronze, needed: 100, name: "Bronze" },
@@ -21,8 +22,11 @@ export const ROLES_TIERS = [
   { id: config.roles.rank.obsidian, needed: 100000, name: "Obsidian" },
 ];
 const invitesTracker = new Map();
-export async function addXP(userId, xpAmount, client, description) {
+export async function addXP(userId, xpAmount, client, description, applyBooster = true) {
   if (xpAmount <= 0) return;
+  if (applyBooster) {
+    xpAmount *= getBoosterMultiplier("xp");
+  }
   const userData = await getXpData(userId);
   const startTier = userData.rang !== undefined ? userData.rang : 0;
   let currentTier = startTier;
