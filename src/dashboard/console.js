@@ -974,9 +974,9 @@ async function consoleBooster(c) {
       c.logUser,
       "Booster System",
       "Booster aktiviert",
-      `**${booster.emoji} ${booster.name} (2x)**\n**Dauer:** ${c.tokens[3].text}\n**Läuft ab:** <t:${stamp}:R>`,
+      `**${booster.name}*\n**Dauer:** ${c.tokens[3].text}\n**Läuft ab:** <t:${stamp}:R>`,
     );
-    return [`${booster.emoji} ${booster.name} (2x) wurde für ${c.tokens[3].text} aktiviert.`];
+    return [`${booster.name} wurde für ${c.tokens[3].text} aktiviert.`];
   }
   if (c.action === "stop") {
     if (!c.tokens[2]) {
