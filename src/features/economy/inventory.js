@@ -84,7 +84,7 @@ export const SHOP_CATALOG = {
   booster: {
     roleId: null,
     name: "Booster",
-    info: "Serverweiter 2x Booster für 10 Min (Counting, XP oder Money)",
+    info: "Booster 10 min (Counting, XP, Kekse)",
     duration: BOOSTER_DURATION_MS,
     price: 50000,
   },
@@ -163,7 +163,7 @@ async function activateInventoryItem(member, type) {
       return true;
     });
     if (!takenDaily) {
-      return { ok: false, text: "Du besitzt dieses Item nicht (mehr)." };
+      return { ok: false, text: "Du besitzt dieses Item nicht." };
     }
     const targetDay = addDays(status.today, 1);
     ecoData.daily = {
@@ -208,7 +208,7 @@ async function activateInventoryItem(member, type) {
     return "ok";
   });
   if (taken === "missing") {
-    return { ok: false, text: "Du besitzt dieses Item nicht (mehr)." };
+    return { ok: false, text: "Du besitzt dieses Item nicht." };
   }
   if (taken === "active") {
     return { ok: false, text: `**${item.name}** ist bereits aktiv.` };
@@ -298,18 +298,18 @@ async function activateBoosterChoice(member, boosterType) {
     return true;
   });
   if (!taken) {
-    return { ok: false, text: "Du besitzt keinen Booster (mehr)." };
+    return { ok: false, text: "Du besitzt keinen Booster." };
   }
   try {
     const expiresAt = await activateServerBooster(boosterType);
-    console.log(`<@${userId}> hat ${item.name} eingelöst (${booster.name}, serverweit 10 Min).`);
+    console.log(`<@${userId}> hat ${item.name} eingelöst (${booster.name} 10 Min).`);
     await logInventory(userId, item.name, 1, "minus", `Eingelöst (${booster.name})`);
     const stamp = Math.floor(expiresAt / 1000);
     return {
       ok: true,
       booster,
       expiresAt,
-      text: `**${booster.emoji} Server ${booster.name} (2x)** wurde für alle aktiviert! Läuft <t:${stamp}:R> ab.`,
+      text: `**${booster.emoji} ${booster.name} (2x)** wurde für alle aktiviert! Läuft <t:${stamp}:R> ab.`,
     };
   } catch (error) {
     console.error("Fehler beim Aktivieren des Boosters:", error);
@@ -332,23 +332,23 @@ async function buildBoosterSelectView() {
   const embed = new EmbedBuilder()
     .setColor(EMBED_COLOR)
     .setTitle("Booster aktivieren")
-    .setDescription(`Wähle aus, wofür du den **serverweiten 2x Booster (10 Minuten)** aktivieren möchtest:\n\n${lines.join("\n")}`)
+    .setDescription(`Wähle aus, wofür du den Booster aktivieren möchtest:\n\n${lines.join("\n")}`)
     .setFooter({ text: "Gilt für alle auf dem Server. Bei aktivem Booster wird die Laufzeit um 10 Minuten verlängert." });
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("booster_choose_counting")
       .setLabel("Counting")
-      .setEmoji("🔢")
+      .setEmoji("🧮")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId("booster_choose_xp")
       .setLabel("XP")
-      .setEmoji("⚡")
+      .setEmoji("✨")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId("booster_choose_money")
-      .setLabel("Money")
-      .setEmoji("🪙")
+      .setLabel("Kekse")
+      .setEmoji("🏦")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId("booster_cancel")
@@ -368,7 +368,7 @@ async function buildInventoryView(member) {
   for (const [key, info] of Object.entries(BOOSTER_TYPES)) {
     if (serverBoosters[key]) {
       const stamp = Math.floor(serverBoosters[key] / 1000);
-      activeLines.push(`**Server ${info.name} (2x)** | läuft <t:${stamp}:R> ab (<t:${stamp}:f>)`);
+      activeLines.push(`**${info.name} (2x)** | läuft <t:${stamp}:R> ab (<t:${stamp}:f>)`);
     }
   }
   for (const [type, item] of Object.entries(SHOP_CATALOG)) {
@@ -594,7 +594,7 @@ export async function showInventory(member, send) {
         const stamp = Math.floor(result.expiresAt / 1000);
         await interaction.channel
           .send({
-            content: `${result.booster.emoji} <@${interaction.user.id}> hat einen **serverweiten ${result.booster.name} (2x)** aktiviert! Läuft <t:${stamp}:R> ab.`,
+            content: `${result.booster.emoji} <@${interaction.user.id}> hat einen ${result.booster.name} aktiviert! Läuft <t:${stamp}:R> ab.`,
             allowedMentions: { parse: [] },
           })
           .catch(noop);
@@ -608,7 +608,7 @@ export async function showInventory(member, send) {
       const inv = await readInventory(interaction.user.id);
       if (inv.items.booster < 1) {
         await interaction
-          .followUp({ content: "Du besitzt keinen Booster (mehr).", flags: MessageFlags.Ephemeral })
+          .followUp({ content: "Du besitzt keinen Booster.", flags: MessageFlags.Ephemeral })
           .catch(noop);
         return;
       }
