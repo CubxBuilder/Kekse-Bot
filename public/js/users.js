@@ -14,6 +14,8 @@
             dailyPuffer: "Daily Puffer",
             booster: "Booster",
             christmasCookie: "Weihnachts-Keks 2026",
+            newYearCookie: "Silvester-Keks 2026",
+        };
         };
         function inventoryName(type) {
             return INVENTORY_NAMES[type] || type;
@@ -300,7 +302,18 @@
                 const formatted = parts.length === 3 ? `${parts[2]}.${parts[1]}.${parts[0]}` : u.dailyPufferFor;
                 active.push(`<div>Daily Puffer<b>aktiv für ${escapeHTML(formatted)}</b></div>`);
             }
-            return `<div class="act-group"><h4>Inventar</h4>${owned.length ? `<div class="info-grid">${owned.join("")}</div>` : emptyLog("Das Inventar ist leer.")}</div>
+            const itemOptions = Object.entries(INVENTORY_NAMES)
+                .map(function ([key, label]) {
+                    return `<option value="${escapeHTML(key)}">${escapeHTML(label)}</option>`;
+                })
+                .join("");
+            const invControls = `<div class="act-row" style="margin-top:8px; align-items:center;">
+                <select id="inv-item-select" style="padding:5px 8px; background:var(--bg-elevated); border:1px solid var(--border); border-radius:var(--radius-sm); color:white; font-size:0.78rem;">${itemOptions}</select>
+                <input id="inv-item-amount" type="number" min="1" value="1" style="width:70px; padding:5px 8px; background:var(--bg-input); border:1px solid var(--border); border-radius:var(--radius-sm); color:white; font-size:0.78rem;" />
+                <button class="act-btn" ${can("add-item") ? "" : "disabled"} onclick="userAction('add-item')">+ Item</button>
+                <button class="act-btn" ${can("remove-item") ? "" : "disabled"} onclick="userAction('remove-item')">− Item</button>
+            </div>`;
+            return `<div class="act-group"><h4>Inventar</h4>${owned.length ? `<div class="info-grid">${owned.join("")}</div>` : emptyLog("Das Inventar ist leer.")}${invControls}</div>
                 <div class="act-group"><h4>Aktivierte Items</h4>${active.length ? `<div class="info-grid">${active.join("")}</div>` : emptyLog("Keine aktiven Items.")}</div>`;
         }
         function userRowHtml(u) {
@@ -509,6 +522,15 @@
                 if (!v) return;
                 const n = parseInt(v);
                 if (isNaN(n) || n <= 0) return alert("Ungültiger Betrag");
+                payload.amount = n;
+            }
+            if (["add-item", "remove-item"].includes(action)) {
+                const sel = $("inv-item-select");
+                const amt = $("inv-item-amount");
+                const n = parseInt(amt ? amt.value : "");
+                if (!sel || !sel.value) return alert("Bitte ein Item auswählen.");
+                if (isNaN(n) || n <= 0) return alert("Ungültige Menge");
+                payload.itemType = sel.value;
                 payload.amount = n;
             }
             if (action === "timeout") {
