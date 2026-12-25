@@ -106,6 +106,12 @@
                     return { value: name, label: name, sub: "" };
                 });
             }
+            if (type === "boosterType" || type === "boosterStopType") {
+                const opts = type === "boosterStopType" ? ["counting", "xp", "kekse", "all"] : ["counting", "xp", "kekse"];
+                return opts.map(function (name) {
+                    return { value: name, label: name, sub: "" };
+                });
+            }
             if (type === "member" || type === "user" || type === "account" || type === "banned") {
                 return rawUsersCache
                     .filter(function (u) {
