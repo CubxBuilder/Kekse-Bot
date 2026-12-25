@@ -12,6 +12,7 @@
             charred: "Verkohlter Keks",
             compliment: "Glückskeks",
             dailyPuffer: "Daily Puffer",
+            booster: "Booster",
             christmasCookie: "Weihnachts-Keks 2026",
         };
         function inventoryName(type) {
