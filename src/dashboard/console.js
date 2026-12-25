@@ -42,6 +42,7 @@ import {
   unlinkAltAccount,
 } from "../features/economy/bank.js";
 import { initEconomyGetKekse } from "../features/economy/daily.js";
+import { BOOSTER_TYPES, deactivateServerBooster, formatBoosterStatusLines, resolveBoosterType, setServerBooster } from "../features/economy/boosters.js";
 import { formatNumber } from "../features/economy/shop.js";
 import { wage } from "../features/economy/wage.js";
 import { clearMessages, sendClearLog } from "../features/moderation/clear.js";
@@ -82,6 +83,9 @@ const CONSOLE_HELP = [
   { header: "Daten und Systeme" },
   { key: ["deldata"], text: "`deldata <user>` | delete all data from user" },
   { key: ["counting", "set"], text: "`counting set <number>` | set counting nummer" },
+  { key: ["booster", "start"], text: "`booster start <counting|xp|kekse> <duration>` | start server booster" },
+  { key: ["booster", "stop"], text: "`booster stop <counting|xp|kekse|all>` | stop server booster" },
+  { key: ["booster", "status"], text: "`booster status` | show active server boosters" },
   { key: ["ticket", "block"], text: "`ticket block <user> [duration (d)]` | set ticket block for user" },
   { key: ["alt", "add"], text: "`alt add <main> <alt>` | link alt account to main account" },
   { key: ["alt", "main"], text: "`alt main <user>` | set main account of a link" },
@@ -383,6 +387,16 @@ export async function logDashboardAction(actor, action, userId, data) {
         "Bank System",
         blocked ? "Konto gesperrt" : "Konto entsperrt",
         `**Konto von:** ${target}`,
+      );
+    }
+    if (action === "add-item" || action === "remove-item") {
+      const plus = action === "add-item";
+      console.log(`${by} hat das Inventar von ${target} geändert (${info}).`);
+      return sendActionLog(
+        identity.user,
+        "Inventar System",
+        plus ? "Item vergeben" : "Item entfernt",
+        `**Ziel:** ${target}\n**Änderung:** ${info}`,
       );
     }
     if (action === "add-xp" || action === "remove-xp") {
@@ -936,6 +950,55 @@ async function consolePanel(c) {
   }
   return [`Panel "${type}" in #${channel.name} gepostet.`];
 }
+async function consoleBooster(c) {
+  if (c.action === "status") {
+    return formatBoosterStatusLines();
+  }
+  if (c.action === "start") {
+    if (!c.tokens[2] || !c.tokens[3]) {
+      throw new Error("Nutzung: booster start <counting|xp|kekse> <dauer>");
+    }
+    const type = resolveBoosterType(c.tokens[2].text);
+    if (!type) {
+      throw new Error("Unbekannter Booster-Typ. Nutze: counting, xp oder kekse.");
+    }
+    const durationMs = parseDuration(c.tokens[3].text);
+    if (!durationMs) {
+      throw new Error("Ungültige Dauer. Beispiele: 10m, 30m, 1h, 2std.");
+    }
+    const expiresAt = await setServerBooster(type, durationMs);
+    const booster = BOOSTER_TYPES[type];
+    const stamp = Math.floor(expiresAt / 1000);
+    console.log(`${c.by} hat ${booster.name} für ${c.tokens[3].text} aktiviert.`);
+    await sendActionLog(
+      c.logUser,
+      "Booster System",
+      "Booster aktiviert",
+      `**${booster.emoji} ${booster.name} (2x)**\n**Dauer:** ${c.tokens[3].text}\n**Läuft ab:** <t:${stamp}:R>`,
+    );
+    return [`${booster.emoji} ${booster.name} (2x) wurde für ${c.tokens[3].text} aktiviert.`];
+  }
+  if (c.action === "stop") {
+    if (!c.tokens[2]) {
+      throw new Error("Nutzung: booster stop <counting|xp|kekse|all>");
+    }
+    const type = resolveBoosterType(c.tokens[2].text, true);
+    if (!type) {
+      throw new Error("Unbekannter Booster-Typ. Nutze: counting, xp, kekse oder all.");
+    }
+    await deactivateServerBooster(type);
+    const label = type === "all" ? "Alle Booster" : BOOSTER_TYPES[type].name;
+    console.log(`${c.by} hat ${label} deaktiviert.`);
+    await sendActionLog(
+      c.logUser,
+      "Booster System",
+      "Booster deaktiviert",
+      `**Deaktiviert:** ${label}`,
+    );
+    return [`${label} wurde(n) deaktiviert.`];
+  }
+  throw new Error("Nutzung: booster <start|stop|status>");
+}
 async function consoleCounting(c) {
   if (
     c.action !== "set" ||
@@ -1236,6 +1299,7 @@ export async function executeConsoleCommand(actor, line) {
   if (what === "msg") return consoleMsg(context);
   if (what === "panel") return consolePanel(context);
   if (what === "counting") return consoleCounting(context);
+  if (what === "booster") return consoleBooster(context);
   if (what === "ticket") return consoleTicket(context);
   if (what === "alt") return consoleAlt(context);
   if (what === "giveaway") return consoleGiveaway(context);
