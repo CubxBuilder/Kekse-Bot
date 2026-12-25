@@ -864,6 +864,56 @@ const commands = [
     .setContexts(0)
     .setIntegrationTypes(0),
   new SlashCommandBuilder()
+    .setName("booster")
+    .setDescription("Verwaltet die serverweiten Booster")
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .addSubcommand((sub) =>
+      sub
+        .setName("start")
+        .setDescription("Aktiviert einen serverweiten 2x Booster")
+        .addStringOption((opt) =>
+          opt
+            .setName("typ")
+            .setDescription("Welcher Booster aktiviert werden soll")
+            .setRequired(true)
+            .addChoices(
+              { name: "Counting Booster", value: "counting" },
+              { name: "XP Booster", value: "xp" },
+              { name: "Kekse Booster", value: "money" },
+            ),
+        )
+        .addStringOption((opt) =>
+          opt
+            .setName("dauer")
+            .setDescription("Laufzeit (z. B. 10m, 30m, 1h, 2std)")
+            .setRequired(true),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("stop")
+        .setDescription("Deaktiviert einen oder alle serverweiten Booster")
+        .addStringOption((opt) =>
+          opt
+            .setName("typ")
+            .setDescription("Welcher Booster deaktiviert werden soll")
+            .setRequired(true)
+            .addChoices(
+              { name: "Counting Booster", value: "counting" },
+              { name: "XP Booster", value: "xp" },
+              { name: "Kekse Booster", value: "money" },
+              { name: "Alle Booster", value: "all" },
+            ),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName("status")
+        .setDescription("Zeigt alle aktiven serverweiten Booster an"),
+    )
+    .setContexts(0)
+    .setIntegrationTypes(0),
+  new SlashCommandBuilder()
     .setName("dashboard-verify")
     .setDescription("Bestätigt eine Dashboard-Anmeldung")
     .addStringOption((opt) =>
