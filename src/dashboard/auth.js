@@ -379,6 +379,8 @@ export const ACTION_MIN_LEVEL = {
   "remove-xp": 3,
   "add-kekse": 3,
   "remove-kekse": 3,
+  "add-item": 3,
+  "remove-item": 3,
 };
 const CONSOLE_COMMAND_LEVELS = {
   mod: {
@@ -400,6 +402,7 @@ const CONSOLE_COMMAND_LEVELS = {
   msg: { send: 1, embed: 1, dm: 3, reply: 1, changelog: 3 },
   panel: { ticket: 3, rules: 3, verify: 3, daily: 3, dashboard: 3 },
   counting: { set: 3 },
+  booster: { start: 3, stop: 3, status: 1 },
   ticket: { block: 1 },
   alt: { add: 1, main: 1, remove: 1 },
   giveaway: { start: 1, reroll: 1 },
