@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import { client } from "../core/client.js";
 import { config } from "../core/config.js";
 import { GUILD_ID, noop, returnNull } from "../core/constants.js";
-import { dbDelete, dbGet, dbSet } from "../core/database.js";
+import { dbDelete, dbGet, dbSet, flushNow } from "../core/database.js";
 import { withUserLock } from "../core/locks.js";
 import {
   getMData,
@@ -33,6 +33,7 @@ import {
   getAltsOf,
   getEcoData,
   linkAltAccount,
+  logInventory,
   logTransaction,
   logXp,
   resolveAccountId,
@@ -41,6 +42,7 @@ import {
   setEcoData,
   unlinkAltAccount,
 } from "../features/economy/bank.js";
+import { SHOP_CATALOG, updateInventory } from "../features/economy/inventory.js";
 import { adjustBalance } from "../features/economy/trade.js";
 import { applyModeration, parseDiscordId } from "../features/moderation/moderation.js";
 import { purgeUserData, updateShopExpirations } from "../retention/cleanup.js";
@@ -280,7 +282,7 @@ async function moveUserData(oldId, newUser, guild) {
 }
 export async function usersActionHandler(req, res) {
   try {
-    const { userId, action, amount, reason, duration, index, value, newUserId } =
+    const { userId, action, amount, reason, duration, index, value, newUserId, itemType } =
       req.body || {};
     const level = req.dashboardUser.level;
     if (!level) return res.status(401).json({ error: "Ungültiger Token" });
@@ -402,6 +404,40 @@ if (
           return Math.abs(delta);
         });
         info = `${action === "add-kekse" ? "+" : "-"}${applied} Kekse`;
+        break;
+      }
+      case "add-item":
+      case "remove-item": {
+        if (isNaN(val) || val <= 0) fail("Ungültige Menge");
+        const extraNames = {
+          christmasCookie: "Weihnachts-Keks 2026",
+          newYearCookie: "Silvester-Keks 2026",
+        };
+        const key = String(itemType || "");
+        const itemName = SHOP_CATALOG[key]?.name || extraNames[key];
+        if (!itemName) fail("Unbekanntes Item");
+        const isAdd = action === "add-item";
+        const applied = await withUserLock(userId, async function () {
+          const count = await updateInventory(userId, function (inv) {
+            const current = inv.items[key] || 0;
+            const delta = isAdd ? val : -Math.min(current, val);
+            if (delta === 0) return 0;
+            inv.items[key] = current + delta;
+            return Math.abs(delta);
+          });
+          if (count > 0) {
+            await flushNow();
+            await logInventory(
+              userId,
+              itemName,
+              count,
+              isAdd ? "plus" : "minus",
+              isAdd ? "Dashboard: Gutschrift" : "Dashboard: Abzug",
+            );
+          }
+          return count;
+        });
+        info = `${isAdd ? "+" : "-"}${applied}x ${itemName}`;
         break;
       }
 case "purge-data":
