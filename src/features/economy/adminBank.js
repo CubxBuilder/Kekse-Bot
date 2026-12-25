@@ -374,6 +374,11 @@ export async function postShopPanel(guild, setupId, description) {
         value: "`5.000 Kekse (Basispreis)`",
         inline: true,
       },
+      {
+        name: "🍬 Booster",
+        value: "`50.000 Kekse (Basispreis)`",
+        inline: true,
+      },
     )
     .setFooter({
       text: "Ab einem Kontostand von 100.000 Keksen steigen die Preise um 2% des Kontostandes.\nGekaufte Items löst du mit \`!inventory\` ein. Für den Einkauf benötigst du ein registriertes Konto (!bank create).",
@@ -422,6 +427,11 @@ export async function postShopPanel(guild, setupId, description) {
       .setCustomId("shop_dailyPuffer")
       .setLabel("Daily Puffer")
       .setEmoji("🗓️")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("shop_booster")
+      .setLabel("Booster")
+      .setEmoji("🍬")
       .setStyle(ButtonStyle.Secondary),
   );
   await shopChannel.send({
