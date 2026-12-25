@@ -140,7 +140,7 @@ export async function handleXpModal(interaction, client) {
       "minus",
       `Shop-Kauf`,
     );
-    await addXP(interaction.user.id, amount, client, "Shop-Kauf");
+    await addXP(interaction.user.id, amount, client, "Shop-Kauf", false);
     await sendPurchaseReceipt(
       interaction.user,
       `${formatNumber(amount)} XP`,
@@ -235,6 +235,7 @@ export async function handleRankConfirm(interaction) {
       ROLES_TIERS[rank].needed - xp,
       client,
       `Shop: Rang ${next.name}`,
+      false,
     );
     await sendPurchaseReceipt(
       interaction.user,
