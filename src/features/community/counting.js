@@ -7,6 +7,7 @@ import { sendActionLog } from "../../dashboard/console.js";
 import { handleMessageXP } from "./xpInvites.js";
 import { buildHighscoreEmbed } from "../economy/daily.js";
 import { buildTopEmbed } from "../economy/economySystem.js";
+import { getBoosterMultiplier } from "../economy/boosters.js";
 import { adjustBalance } from "../economy/trade.js";
 export let countingData = {
   currentNumber: 1,
@@ -91,14 +92,15 @@ export async function initCounting(client) {
       const claimKey = `${userId}_${milestone.score}`;
       if (countingData.milestonesClaimed[claimKey]) continue;
       countingData.milestonesClaimed[claimKey] = true;
+      const milestoneReward = milestone.reward * getBoosterMultiplier("money");
       await adjustBalance(
         userId,
-        milestone.reward,
+        milestoneReward,
         `Counting Meilenstein ${milestone.score}`,
       );
       await channel
         .send(
-          `:tada: <@${userId}> hat **${milestone.score} Zählungen** erreicht und erhält **${milestone.reward} Kekse** als Belohnung!`,
+          `:tada: <@${userId}> hat **${milestone.score} Zählungen** erreicht und erhält **${milestoneReward} Kekse** als Belohnung!`,
         )
         .catch(noop);
     }
@@ -286,21 +288,22 @@ export async function initCounting(client) {
     if (!excludedUsers.includes(msg.author.id)) {
       countingData.scoreboard[msg.author.id] ??= 0;
       const previousScore = countingData.scoreboard[msg.author.id];
-      countingData.scoreboard[msg.author.id]++;
+      let scoreGain = getBoosterMultiplier("counting");
       if (
         member &&
         (member.roles.cache.has(config.roles.countingXp30) ||
           member.roles.cache.has(config.roles.countingXp60))
       ) {
-        countingData.scoreboard[msg.author.id]++;
+        scoreGain += 1;
       }
+      countingData.scoreboard[msg.author.id] += scoreGain;
       await checkMilestone(msg.author.id, msg.channel, previousScore);
     }
     countingData.lastMessageId = msg.id;
     if (!syncMode) msg.react("✅").catch(noop);
     await saveCounting();
     await handleMessageXP(msg);
-    await adjustBalance(msg.author.id, 1, "Counting");
+    await adjustBalance(msg.author.id, getBoosterMultiplier("money"), "Counting");
     const myScore = countingData.scoreboard[msg.author.id] ?? 0;
     if (myScore > topScore) {
       topScore = myScore;
