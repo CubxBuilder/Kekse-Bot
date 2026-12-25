@@ -17,6 +17,7 @@ import {
   returnTrue,
 } from "../../core/constants.js";
 import { withUserLock } from "../../core/locks.js";
+import { getBoosterMultiplier } from "./boosters.js";
 import { formatNumber } from "./shop.js";
 import { adjustBalance, getAccountError } from "./trade.js";
 const goldCookieClaimed = new Set();
@@ -89,7 +90,7 @@ export function initGoldenCookie(client) {
       return reject("Dieser goldene Keks wurde bereits eingesammelt.");
     }
     goldCookieClaimed.add(messageId);
-    const amount = rollGoldCookieAmount();
+    const amount = rollGoldCookieAmount() * getBoosterMultiplier("money");
     const updated = await interaction
       .update({
         content: `<@${userId}> hat einen goldenen Keks eingesammelt und **${formatNumber(amount)} Kekse** erhalten.`,
