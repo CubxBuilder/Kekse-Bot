@@ -7,7 +7,6 @@ import { withUserLock } from "../../core/locks.js";
 import { economyStore, getSaData, setSaData, wageStore } from "../../core/stores.js";
 import { invalidateStatsCache } from "../../dashboard/userDb.js";
 import { ROLES_TIERS } from "../community/xpInvites.js";
-
 async function appendEconomyHistory(key, entry, limit) {
   try {
     const StorageModel = mongoose.model("BotStorage");
@@ -28,7 +27,6 @@ async function appendEconomyHistory(key, entry, limit) {
     console.error(err);
   }
 }
-
 export function logInventory(userId, item, amount, type, description) {
   return appendEconomyHistory(
     "invlog_" + userId,
@@ -36,7 +34,6 @@ export function logInventory(userId, item, amount, type, description) {
     100,
   );
 }
-
 export function logXp(userId, amount, type, description, tier, xp) {
   return appendEconomyHistory(
     "xplog_" + userId,
@@ -51,14 +48,11 @@ export function logXp(userId, amount, type, description, tier, xp) {
     100,
   );
 }
-
 const XP_LOG_SKIP = ["Message", "Voice-Channel", "Giveaway Teilnahme"];
-
 export function logXpChange(userId, amount, type, description, tier, xp) {
   if (XP_LOG_SKIP.includes(description)) return Promise.resolve();
   return logXp(userId, amount, type, description || "Unbekannt", tier, xp);
 }
-
 export async function logTransaction(userId, amount, type, description) {
   try {
     const StorageModel = mongoose.model("BotStorage");
@@ -81,7 +75,6 @@ export async function logTransaction(userId, amount, type, description) {
     console.error(err);
   }
 }
-
 export async function addBalance(userId, amount, description = "Gutschrift") {
   if (!Number.isSafeInteger(amount) || amount <= 0) {
     throw new Error("Ungültiger Betrag");
@@ -97,7 +90,6 @@ export async function addBalance(userId, amount, description = "Gutschrift") {
     return data.balance;
   });
 }
-
 export async function removeBalance(userId, amount, description = "Abbuchung") {
   if (!Number.isSafeInteger(amount) || amount <= 0) {
     throw new Error("Ungültiger Betrag");
@@ -117,38 +109,29 @@ export async function removeBalance(userId, amount, description = "Abbuchung") {
     return data.balance;
   });
 }
-
 export async function getEcoData(userId) {
   return economyStore.get(resolveAccountId(userId));
 }
-
 export async function setEcoData(userId, data) {
   return economyStore.set(resolveAccountId(userId), data);
 }
-
 const DETACHED_START_BALANCE = 0;
-
 export let altAccountMap = {};
-
 export function resolveAccountId(userId) {
   return altAccountMap[userId] || userId;
 }
-
 export function getAltsOf(mainId) {
   return Object.keys(altAccountMap).filter(function (id) {
     return altAccountMap[id] === mainId;
   });
 }
-
 export async function loadAltAccounts() {
   const data = await getSaData("alt_accounts");
   altAccountMap = data && typeof data === "object" ? data : {};
 }
-
 export async function saveAltAccounts() {
   await setSaData("alt_accounts", altAccountMap);
 }
-
 function isolateInNetworks(networks, ids) {
   const removed = new Set(ids);
   for (const id of ids) delete networks[id];
@@ -161,12 +144,10 @@ function isolateInNetworks(networks, ids) {
     else delete networks[id];
   }
 }
-
 export async function grantEconomyRole(guild, userId) {
   const member = await guild.members.fetch(userId).catch(returnNull);
   if (member) await member.roles.add(config.roles.economy).catch(noop);
 }
-
 function mentionList(ids, max = 3) {
   const shown = ids
     .slice(0, max)
@@ -176,7 +157,6 @@ function mentionList(ids, max = 3) {
     .join(", ");
   return ids.length > max ? `${shown} (+${ids.length - max} weitere)` : shown;
 }
-
 export async function linkAltAccount(mainId, altId, guild) {
   if (mainId === altId) {
     throw new Error("Ein Account kann nicht mit sich selbst verknüpft werden.");
@@ -270,7 +250,6 @@ export async function linkAltAccount(mainId, altId, guild) {
     });
   });
 }
-
 export async function unlinkAltAccount(targetId, guild, createAccounts = true) {
   const mainOf = altAccountMap[targetId];
   const alts = getAltsOf(targetId);
@@ -319,7 +298,6 @@ export async function unlinkAltAccount(targetId, guild, createAccounts = true) {
     };
   });
 }
-
 export async function setAltMain(newMainId, guild) {
   if (altAccountMap[newMainId]) {
     throw new Error(
@@ -369,9 +347,6 @@ export async function setAltMain(newMainId, guild) {
     details: lines.join("\n"),
   };
 }
-
 export const getWageData = wageStore.get;
-
 export const setWageData = wageStore.set;
-
 export const XP_BASE_PRICE = 10;
