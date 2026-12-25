@@ -287,7 +287,7 @@ async function activateInventoryItem(member, type) {
     };
   }
 }
-async function activateBoosterChoice(member, boosterType) {
+async function activateBoosterChoice(member, boosterType, channelId = null) {
   const item = SHOP_CATALOG.booster;
   const booster = BOOSTER_TYPES[boosterType];
   if (!booster) return { ok: false, text: "Ungültiger Booster-Typ." };
@@ -301,7 +301,7 @@ async function activateBoosterChoice(member, boosterType) {
     return { ok: false, text: "Du besitzt keinen Booster." };
   }
   try {
-    const expiresAt = await activateServerBooster(boosterType);
+    const expiresAt = await activateServerBooster(boosterType, { channelId, userId });
     console.log(`<@${userId}> hat ${item.name} eingelöst (${booster.name} 10 Min).`);
     await logInventory(userId, item.name, 1, "minus", `Eingelöst (${booster.name})`);
     const stamp = Math.floor(expiresAt / 1000);
@@ -579,7 +579,7 @@ export async function showInventory(member, send) {
       await interaction.deferUpdate().catch(noop);
       const boosterType = interaction.customId.replace("booster_choose_", "");
       const result = await withUserLock(interaction.user.id, function () {
-        return activateBoosterChoice(interaction.member, boosterType);
+        return activateBoosterChoice(interaction.member, boosterType, interaction.channelId);
       });
       const fresh = await interaction.guild.members
         .fetch({ user: interaction.user.id, force: true })
