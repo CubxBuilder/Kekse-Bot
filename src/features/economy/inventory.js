@@ -12,6 +12,7 @@ import { ACCOUNT_BLOCKED_TEXT, EMBED_COLOR, noop } from "../../core/constants.js
 import { dbGet, dbSet } from "../../core/database.js";
 import { withUserLock } from "../../core/locks.js";
 import { getEcoData, logInventory, removeBalance, setEcoData } from "./bank.js";
+import { BOOSTER_DURATION_MS, BOOSTER_TYPES, activateServerBooster, getServerBoosters } from "./boosters.js";
 import {
   addDays,
   applyDueDailyPuffer,
@@ -79,6 +80,13 @@ export const SHOP_CATALOG = {
     info: "Puffert 1x deine Daily-Streak",
     duration: null,
     price: 5000,
+  },
+  booster: {
+    roleId: null,
+    name: "Booster",
+    info: "Serverweiter 2x Booster für 10 Min (Counting, XP oder Money)",
+    duration: BOOSTER_DURATION_MS,
+    price: 50000,
   },
 };
 export function normalizeInventory(raw) {
@@ -279,13 +287,90 @@ async function activateInventoryItem(member, type) {
     };
   }
 }
+async function activateBoosterChoice(member, boosterType) {
+  const item = SHOP_CATALOG.booster;
+  const booster = BOOSTER_TYPES[boosterType];
+  if (!booster) return { ok: false, text: "Ungültiger Booster-Typ." };
+  const userId = member.id;
+  const taken = await updateInventory(userId, function (inv) {
+    if (inv.items.booster < 1) return false;
+    inv.items.booster -= 1;
+    return true;
+  });
+  if (!taken) {
+    return { ok: false, text: "Du besitzt keinen Booster (mehr)." };
+  }
+  try {
+    const expiresAt = await activateServerBooster(boosterType);
+    console.log(`<@${userId}> hat ${item.name} eingelöst (${booster.name}, serverweit 10 Min).`);
+    await logInventory(userId, item.name, 1, "minus", `Eingelöst (${booster.name})`);
+    const stamp = Math.floor(expiresAt / 1000);
+    return {
+      ok: true,
+      booster,
+      expiresAt,
+      text: `**${booster.emoji} Server ${booster.name} (2x)** wurde für alle aktiviert! Läuft <t:${stamp}:R> ab.`,
+    };
+  } catch (error) {
+    console.error("Fehler beim Aktivieren des Boosters:", error);
+    await updateInventory(userId, function (inv) {
+      inv.items.booster += 1;
+    });
+    return { ok: false, text: "Der Booster konnte nicht aktiviert werden." };
+  }
+}
+async function buildBoosterSelectView() {
+  const active = getServerBoosters();
+  const lines = Object.entries(BOOSTER_TYPES).map(function ([key, info]) {
+    const exp = active[key];
+    if (exp) {
+      const stamp = Math.floor(exp / 1000);
+      return `${info.emoji} **${info.name}:** aktiv (läuft <t:${stamp}:R> ab)`;
+    }
+    return `${info.emoji} **${info.name}:** nicht aktiv`;
+  });
+  const embed = new EmbedBuilder()
+    .setColor(EMBED_COLOR)
+    .setTitle("Booster aktivieren")
+    .setDescription(`Wähle aus, wofür du den **serverweiten 2x Booster (10 Minuten)** aktivieren möchtest:\n\n${lines.join("\n")}`)
+    .setFooter({ text: "Gilt für alle auf dem Server. Bei aktivem Booster wird die Laufzeit um 10 Minuten verlängert." });
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("booster_choose_counting")
+      .setLabel("Counting")
+      .setEmoji("🔢")
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId("booster_choose_xp")
+      .setLabel("XP")
+      .setEmoji("⚡")
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId("booster_choose_money")
+      .setLabel("Money")
+      .setEmoji("🪙")
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId("booster_cancel")
+      .setLabel("Abbrechen")
+      .setStyle(ButtonStyle.Secondary),
+  );
+  return { embeds: [embed], components: [row] };
+}
 async function buildInventoryView(member) {
   const inv = await readInventory(member.id);
   const expirations = (await dbGet("shop", "expirations")) || {};
   const dailyStatus = getDailyStatus(await getEcoData(member.id));
+  const serverBoosters = getServerBoosters();
   const activeLines = [];
   const ownedLines = [];
   const options = [];
+  for (const [key, info] of Object.entries(BOOSTER_TYPES)) {
+    if (serverBoosters[key]) {
+      const stamp = Math.floor(serverBoosters[key] / 1000);
+      activeLines.push(`**Server ${info.name} (2x)** | läuft <t:${stamp}:R> ab (<t:${stamp}:f>)`);
+    }
+  }
   for (const [type, item] of Object.entries(SHOP_CATALOG)) {
     if (item.roleId && member.roles.cache.has(item.roleId)) {
       const entry = expirations[member.id + "_" + item.roleId];
@@ -480,8 +565,56 @@ export async function showInventory(member, send) {
       await interaction.deferUpdate().catch(noop);
       return collector.stop("closed");
     }
+    if (interaction.customId === "booster_cancel") {
+      await interaction.deferUpdate().catch(noop);
+      const fresh = await interaction.guild.members
+        .fetch({ user: interaction.user.id, force: true })
+        .catch(function () {
+          return interaction.member;
+        });
+      await interaction.editReply(await buildInventoryView(fresh)).catch(noop);
+      return;
+    }
+    if (interaction.customId.startsWith("booster_choose_")) {
+      await interaction.deferUpdate().catch(noop);
+      const boosterType = interaction.customId.replace("booster_choose_", "");
+      const result = await withUserLock(interaction.user.id, function () {
+        return activateBoosterChoice(interaction.member, boosterType);
+      });
+      const fresh = await interaction.guild.members
+        .fetch({ user: interaction.user.id, force: true })
+        .catch(function () {
+          return interaction.member;
+        });
+      await interaction.editReply(await buildInventoryView(fresh)).catch(noop);
+      await interaction
+        .followUp({ content: result.text, flags: MessageFlags.Ephemeral })
+        .catch(noop);
+      if (result.ok && interaction.channel) {
+        const stamp = Math.floor(result.expiresAt / 1000);
+        await interaction.channel
+          .send({
+            content: `${result.booster.emoji} <@${interaction.user.id}> hat einen **serverweiten ${result.booster.name} (2x)** aktiviert! Läuft <t:${stamp}:R> ab.`,
+            allowedMentions: { parse: [] },
+          })
+          .catch(noop);
+      }
+      return;
+    }
+    if (!interaction.isStringSelectMenu()) return;
     await interaction.deferUpdate().catch(noop);
     const type = interaction.values[0];
+    if (type === "booster") {
+      const inv = await readInventory(interaction.user.id);
+      if (inv.items.booster < 1) {
+        await interaction
+          .followUp({ content: "Du besitzt keinen Booster (mehr).", flags: MessageFlags.Ephemeral })
+          .catch(noop);
+        return;
+      }
+      await interaction.editReply(await buildBoosterSelectView()).catch(noop);
+      return;
+    }
     const result = await withUserLock(interaction.user.id, function () {
       return activateInventoryItem(interaction.member, type);
     });
