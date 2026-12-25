@@ -33,6 +33,7 @@ import {
   updateActiveGiveaways,
 } from "../features/community/giveaways.js";
 import { runSlashMember } from "../features/community/members.js";
+import { BOOSTER_TYPES, deactivateServerBooster, formatBoosterStatusLines, setServerBooster } from "../features/economy/boosters.js";
 import {
   createSlashBankAdminContext,
   createSlashPayallContext,
@@ -745,6 +746,51 @@ async function handleSlashCommand(interaction) {
         .setFooter({ text: "Kekse Bot | Reminder System" })
         .setTimestamp();
       await logChannel.send({ embeds: [logEmbed] }).catch(noop);
+    }
+  }
+  if (commandName === "booster") {
+    if (
+      user.id !== config.users.sysadmin &&
+      !member.permissions.has(PermissionsBitField.Flags.Administrator)
+    ) {
+      return replyEphemeral(interaction, "Keine Berechtigung.");
+    }
+    const subCommand = options.getSubcommand();
+    if (subCommand === "status") {
+      return replyEphemeral(interaction, formatBoosterStatusLines().join("\n"));
+    }
+    if (subCommand === "stop") {
+      const type = options.getString("typ");
+      await deactivateServerBooster(type);
+      const label = type === "all" ? "Alle Booster" : BOOSTER_TYPES[type].name;
+      await sendActionLog(user, "Booster System", "Booster deaktiviert", `**Deaktiviert:** ${label}`);
+      console.log(`<@${user.id}> hat ${label} deaktiviert.`);
+      return interaction.reply({
+        content: `**${label}** wurde(n) deaktiviert.`,
+        allowedMentions: { parse: [] },
+      });
+    }
+    if (subCommand === "start") {
+      const type = options.getString("typ");
+      const durationStr = options.getString("dauer");
+      const durationMs = parseDuration(durationStr);
+      if (!durationMs) {
+        return replyEphemeral(interaction, "Ungültige Dauer. Beispiele: 10m, 30m, 1h, 2std.");
+      }
+      const expiresAt = await setServerBooster(type, durationMs);
+      const booster = BOOSTER_TYPES[type];
+      const stamp = Math.floor(expiresAt / 1000);
+      await sendActionLog(
+        user,
+        "Booster System",
+        "Booster aktiviert",
+        `**${booster.emoji} ${booster.name} (2x)**\n**Dauer:** ${durationStr}\n**Läuft ab:** <t:${stamp}:R>`,
+      );
+      console.log(`<@${user.id}> hat ${booster.name} für ${durationStr} aktiviert.`);
+      return interaction.reply({
+        content: `${booster.emoji} **${booster.name} (2x)** wurde für **${durationStr}** aktiviert! Läuft <t:${stamp}:R> ab.`,
+        allowedMentions: { parse: [] },
+      });
     }
   }
   if (commandName === "zweitaccount") {
