@@ -16,7 +16,6 @@
             christmasCookie: "Weihnachts-Keks 2026",
             newYearCookie: "Silvester-Keks 2026",
         };
-        };
         function inventoryName(type) {
             return INVENTORY_NAMES[type] || type;
         }
