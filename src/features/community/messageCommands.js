@@ -4,6 +4,8 @@ import { config } from "../../core/config.js";
 import { EMBED_COLOR, noop, returnNull } from "../../core/constants.js";
 import { postDashboardInfoPanel } from "../../dashboard/console.js";
 import { postChangelog } from "../economy/adminBank.js";
+import { BOOSTER_TYPES, deactivateServerBooster, formatBoosterStatusLines, resolveBoosterType, setServerBooster } from "../economy/boosters.js";
+import { parseDuration } from "./giveaways.js";
 export function registerMessageCommands(client) {
   client.on("messageCreate", async (msg) => {
     if (msg.author.bot || !msg.content.startsWith("!")) return;
@@ -88,6 +90,40 @@ export function registerMessageCommands(client) {
         await sendKekseLog("dm", `${user.tag} (${userId})`, text);
         console.log(`<@${msg.author.id}> hat die "dm"-Funktion genutzt`);
       }
+    }
+    if (cmd === "booster") {
+      if (
+        msg.author.id !== config.users.sysadmin &&
+        !msg.member.permissions.has(PermissionsBitField.Flags.Administrator)
+      ) {
+        return msg.reply("Keine Berechtigung.");
+      }
+      const first = (args[0] || "").toLowerCase();
+      if (!first || first === "status") {
+        return msg.reply(formatBoosterStatusLines().join("\n"));
+      }
+      if (first === "off" || first === "stop") {
+        const type = resolveBoosterType(args[1], true);
+        if (!type) {
+          return msg.reply("Nutzung: !booster off <counting|xp|kekse|all>");
+        }
+        await deactivateServerBooster(type);
+        const label = type === "all" ? "Alle Booster" : BOOSTER_TYPES[type].name;
+        await sendKekseLog("booster", label, "Deaktiviert");
+        return msg.reply(`**${label}** wurde(n) deaktiviert.`);
+      }
+      const typeArg = first === "on" || first === "start" ? args[1] : args[0];
+      const durationArg = first === "on" || first === "start" ? args[2] : args[1];
+      const type = resolveBoosterType(typeArg);
+      const durationMs = parseDuration(durationArg);
+      if (!type || !durationMs) {
+        return msg.reply("Nutzung: !booster <counting|xp|kekse> <dauer> (z. B. 10m, 30m, 1h)");
+      }
+      const expiresAt = await setServerBooster(type, durationMs);
+      const booster = BOOSTER_TYPES[type];
+      const stamp = Math.floor(expiresAt / 1000);
+      await sendKekseLog("booster", booster.name, `Dauer: ${durationArg}`);
+      return msg.reply(`${booster.emoji} **${booster.name} (2x)** wurde für **${durationArg}** aktiviert! Läuft <t:${stamp}:R> ab.`);
     }
     if (cmd === "reply") {
       await deleteCmd();
