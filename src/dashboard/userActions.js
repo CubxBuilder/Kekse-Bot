@@ -377,7 +377,7 @@ if (
       }
       case "add-xp":
         if (isNaN(val) || val <= 0) fail("Ungültige Menge");
-        await addXP(userId, val, client, "Gutschrift");
+        await addXP(userId, val, client, "Gutschrift", false);
         info = `+${val} XP`;
         break;
       case "remove-xp":
