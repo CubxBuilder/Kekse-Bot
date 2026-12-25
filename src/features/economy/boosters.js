@@ -1,9 +1,9 @@
 import { dbGet, dbSet } from "../../core/database.js";
 export const BOOSTER_DURATION_MS = 10 * 60 * 1000;
 export const BOOSTER_TYPES = {
-  counting: { name: "Counting Booster", emoji: "🔢" },
-  xp: { name: "XP Booster", emoji: "⚡" },
-  money: { name: "Money Booster", emoji: "🪙" },
+  counting: { name: "Counting Booster", emoji: "🧮" },
+  xp: { name: "XP Booster", emoji: "✨" },
+  money: { name: "Kekse Booster", emoji: "🏦" },
 };
 let activeBoosters = { counting: 0, xp: 0, money: 0 };
 let boostersLoaded = false;
