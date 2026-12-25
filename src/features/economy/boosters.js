@@ -202,39 +202,3 @@ export async function checkBoosterExpirations() {
     boosterCheckBusy = false;
   }
 }
-export async function setServerBooster(type, durationMs) {
-  if (!BOOSTER_TYPES[type]) {
-    throw new Error("Unbekannter Booster-Typ");
-  }
-  if (!Number.isFinite(durationMs) || durationMs <= 0) {
-    throw new Error("Ungültige Dauer.");
-  }
-  if (!boostersLoaded) {
-    await loadServerBoosters();
-  }
-  const next = normalizeBoosters(activeBoosters);
-  const expiresAt = Date.now() + durationMs;
-  next[type] = expiresAt;
-  await dbSet("shop", "server_boosters", next);
-  activeBoosters = next;
-  return expiresAt;
-}
-export async function deactivateServerBooster(type) {
-  if (type !== "all" && !BOOSTER_TYPES[type]) {
-    throw new Error("Unbekannter Booster-Typ");
-  }
-  if (!boostersLoaded) {
-    await loadServerBoosters();
-  }
-  const next = normalizeBoosters(activeBoosters);
-  if (type === "all") {
-    next.counting = 0;
-    next.xp = 0;
-    next.money = 0;
-  } else {
-    next[type] = 0;
-  }
-  await dbSet("shop", "server_boosters", next);
-  activeBoosters = next;
-  return getServerBoosters();
-}
