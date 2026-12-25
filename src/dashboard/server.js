@@ -10,7 +10,7 @@ app.use(
   express.static(path.join(ROOT_DIR, "public"), {
     maxAge: "1d",
     setHeaders(res, file) {
-      if (file.endsWith(".html")) res.setHeader("Cache-Control", "no-cache");
+      if (/\.(html|js|css)$/i.test(file)) res.setHeader("Cache-Control", "no-cache");
     },
   }),
 );
