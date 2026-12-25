@@ -11,6 +11,7 @@ import { withUserLock } from "../../core/locks.js";
 import { countingData } from "../community/counting.js";
 import { addXP } from "../community/xpInvites.js";
 import { addBalance, getEcoData, logInventory, setEcoData } from "./bank.js";
+import { getBoosterMultiplier } from "./boosters.js";
 import { SHOP_CATALOG, updateInventory } from "./inventory.js";
 import { formatNumber } from "./shop.js";
 import { getAccountError } from "./trade.js";
@@ -191,7 +192,8 @@ export function claimDaily(member) {
     const streak = status.streak + 1;
     const base = getDailyAmount(streak);
     const multiplier = getDailyMultiplier(member);
-    const amount = base * multiplier;
+    const boosterMultiplier = getBoosterMultiplier("money");
+    const amount = base * multiplier * boosterMultiplier;
     data.daily = {
       streak,
       last: status.today,
@@ -206,9 +208,10 @@ export function claimDaily(member) {
       const rewardType = pickRandomDailyItemKey();
       try {
         if (rewardType === "xp") {
+          const xpReward = DAILY_XP_REWARD * getBoosterMultiplier("xp");
           await addXP(userId, DAILY_XP_REWARD, member.client, "Daily Reward");
-          rewardLog = `${formatNumber(DAILY_XP_REWARD)} XP`;
-          rewardMessage = `Bonus-Item (${dayLabel(streak)} Streak): **+${formatNumber(DAILY_XP_REWARD)} XP** wurden dir gutgeschrieben!`;
+          rewardLog = `${formatNumber(xpReward)} XP`;
+          rewardMessage = `Bonus-Item (${dayLabel(streak)} Streak): **+${formatNumber(xpReward)} XP** wurden dir gutgeschrieben!`;
         } else {
           const item = SHOP_CATALOG[rewardType];
           if (item) {
@@ -246,6 +249,7 @@ export function claimDaily(member) {
     let calculation = `${DAILY_BASE} Basis`;
     if (bonus > 0) calculation += ` + ${formatNumber(bonus)} Streak-Bonus`;
     if (multiplier > 1) calculation = `(${calculation}) x${multiplier}`;
+    if (boosterMultiplier > 1) calculation = `(${calculation}) x${boosterMultiplier} Booster`;
     const lines = [
       `Dir wurden **${formatNumber(amount)} Kekse** auf dein Bankkonto gutgeschrieben. (${calculation})`,
       `Streak: **${dayLabel(streak)}**`,
