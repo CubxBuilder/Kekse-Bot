@@ -119,11 +119,11 @@ export function registerMessageCommands(client) {
       if (!type || !durationMs) {
         return msg.reply("Nutzung: !booster <counting|xp|kekse> <dauer> (z. B. 10m, 30m, 1h)");
       }
-      const expiresAt = await setServerBooster(type, durationMs);
+      const expiresAt = await setServerBooster(type, durationMs, { channelId: msg.channel.id, userId: msg.author.id });
       const booster = BOOSTER_TYPES[type];
       const stamp = Math.floor(expiresAt / 1000);
       await sendKekseLog("booster", booster.name, `Dauer: ${durationArg}`);
-      return msg.reply(`${booster.emoji} **${booster.name} (2x)** wurde für **${durationArg}** aktiviert! Läuft <t:${stamp}:R> ab.`);
+      return msg.reply(`${booster.emoji} **${booster.name}** wurde für **${durationArg}** aktiviert! Läuft <t:${stamp}:R> ab.`);
     }
     if (cmd === "reply") {
       await deleteCmd();
