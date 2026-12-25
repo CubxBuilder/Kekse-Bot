@@ -966,7 +966,7 @@ async function consoleBooster(c) {
     if (!durationMs) {
       throw new Error("Ungültige Dauer. Beispiele: 10m, 30m, 1h, 2std.");
     }
-    const expiresAt = await setServerBooster(type, durationMs);
+    const expiresAt = await setServerBooster(type, durationMs, { channelId: null, userId: c.logUser?.id || null });
     const booster = BOOSTER_TYPES[type];
     const stamp = Math.floor(expiresAt / 1000);
     console.log(`${c.by} hat ${booster.name} für ${c.tokens[3].text} aktiviert.`);
