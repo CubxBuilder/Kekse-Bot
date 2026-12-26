@@ -4,6 +4,7 @@ import { EMBED_COLOR, TIMEZONE, noop } from "../../core/constants.js";
 import { lookupKey } from "../../dashboard/console.js";
 import { CASINO_GAMES, CASINO_HANDLERS, CASINO_USAGE } from "./singleplayer.js";
 import { getEcoData } from "../economy/bank.js";
+import { getBoosterMultiplier } from "../economy/boosters.js";
 import { adjustBalance, getAccountError } from "../economy/trade.js";
 import { denyReply } from "../moderation/moderation.js";
 import { clipText } from "../utility/bugreport.js";
@@ -50,15 +51,18 @@ export async function runJackpotDraw(channel) {
       break;
     }
   }
-  await adjustBalance(winner.userId, totalPool, "Casino Jackpot");
+  const baseProfit = totalPool - winner.betAmount;
+  const profit = baseProfit > 0 ? baseProfit * getBoosterMultiplier("money") : baseProfit;
+  const payoutAmount = winner.betAmount + profit;
+  await adjustBalance(winner.userId, payoutAmount, "Casino Jackpot");
   const chance = ((winner.betAmount / totalPool) * 100).toFixed(1);
   const winEmbed = casinoEmbed({
     title: "Jackpot",
     description: `Pool: **${totalPool} Kekse**`,
     headline: "**Jackpot gezogen**",
-    detail: `<@${winner.userId}> gewinnt ${totalPool} Kekse mit ${chance}% Gewinnchance.`,
+    detail: `<@${winner.userId}> gewinnt ${payoutAmount} Kekse mit ${chance}% Gewinnchance.`,
     outcome: "Gewonnen!",
-    amount: `+${totalPool - winner.betAmount} Kekse`,
+    amount: `+${profit} Kekse`,
     footer: "Kekse Bot | Casino",
   }).addFields({
     name: "Teilnehmer",
