@@ -40,6 +40,7 @@ import {
   verifyDashboardPassword,
 } from "./auth.js";
 import { executeConsoleCommand, getSessionLines, mentionifyCommand, pushSessionLines } from "./console.js";
+import { getVapidPublicKey, hasPushSubscription, isPushReady, removePushSubscription, savePushSubscription, sendPushNotification } from "./push.js";
 import { app } from "./server.js";
 import { usersActionHandler } from "./userActions.js";
 import {
@@ -810,3 +811,72 @@ app.post(
     }
   },
 );
+app.get("/api/push/public-key", requireDashboardAuth, (req, res) => {
+  if (!isPushReady()) {
+    return res.status(503).json({ error: "Push-Benachrichtigungen sind noch nicht initialisiert." });
+  }
+  return res.json({ publicKey: getVapidPublicKey() });
+});
+app.post(
+  "/api/push/status",
+  requireDashboardAuth,
+  express.json({ limit: "4kb" }),
+  async (req, res) => {
+    try {
+      const endpoint = String(req.body?.endpoint || "");
+      const subscribed = await hasPushSubscription(req.dashboardUser, endpoint);
+      return res.json({ subscribed });
+    } catch (error) {
+      return res.status(500).json({ error: error.message });
+    }
+  },
+);
+app.post(
+  "/api/push/subscribe",
+  requireDashboardAuth,
+  express.json({ limit: "8kb" }),
+  async (req, res) => {
+    try {
+      await savePushSubscription(
+        req.dashboardUser,
+        req.body?.subscription,
+        req.headers["user-agent"] || "",
+      );
+      return res.json({ ok: true });
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
+  },
+);
+app.post(
+  "/api/push/unsubscribe",
+  requireDashboardAuth,
+  express.json({ limit: "4kb" }),
+  async (req, res) => {
+    try {
+      await removePushSubscription(req.body?.endpoint, req.dashboardUser);
+      return res.json({ ok: true });
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
+  },
+);
+app.post("/api/push/test", requireDashboardAuth, async (req, res) => {
+  try {
+    const sent = await sendPushNotification(
+      {
+        title: "Kekse Bot Dashboard",
+        body: "Test-Benachrichtigung erfolgreich zugestellt!",
+        url: "/",
+        tag: "kekse-test",
+      },
+      { username: req.dashboardUser.username },
+    );
+    if (!sent) {
+      return res.status(400).json({ error: "Keine aktive Push-Subscription für diesen Account gefunden." });
+    }
+    return res.json({ ok: true, sent });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
