@@ -15,6 +15,7 @@ import { GUILD_ID, ROOT_DIR, noop } from "./src/core/constants.js";
 import { dbConnection } from "./src/core/database.js";
 import { startStorages } from "./src/core/logger.js";
 import { getTickData, setTickData } from "./src/core/stores.js";
+import { initPush } from "./src/dashboard/push.js";
 import { app, startDashboardServer } from "./src/dashboard/server.js";
 import { initCounting } from "./src/features/community/counting.js";
 import { initGiveaway } from "./src/features/community/giveaways.js";
@@ -177,6 +178,7 @@ client.setMaxListeners(50);
 client.on("error", console.error);
 client.on("warn", console.warn);
 dbConnection.then(async () => {
+  await initPush().catch(console.error);
   await initTicketArchive(app, getTickData, setTickData);
   app.use((req, res) => {
     res.status(404).sendFile(path.join(ROOT_DIR, "public", "404.html"));
