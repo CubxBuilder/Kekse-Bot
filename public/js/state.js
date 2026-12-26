@@ -130,6 +130,7 @@
 			$("login-password").value = "";
             setupConsoleInput(null);
             $("accounts-admin").style.display = "none";
+            if (typeof resetPushUI === "function") resetPushUI();
             closeAccountDialog();
             currentChallengeId = null;
         }
