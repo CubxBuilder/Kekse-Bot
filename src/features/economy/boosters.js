@@ -3,6 +3,7 @@ import { client } from "../../core/client.js";
 import { config } from "../../core/config.js";
 import { EMBED_COLOR, noop } from "../../core/constants.js";
 import { dbGet, dbSet } from "../../core/database.js";
+import { sendPushNotification } from "../../dashboard/push.js";
 export const BOOSTER_DURATION_MS = 10 * 60 * 1000;
 export const BOOSTER_TYPES = {
   counting: { name: "Counting Booster", emoji: "🧮" },
@@ -175,6 +176,15 @@ export async function checkBoosterExpirations() {
     for (const { type, meta } of items) {
       const booster = BOOSTER_TYPES[type];
       console.log(`${booster.name} ist abgelaufen.`);
+      sendPushNotification(
+        {
+          title: `${booster.name} abgelaufen`,
+          body: `Der serverweite ${booster.name} ist jetzt vorbei.`,
+          url: "/",
+          tag: `booster-${type}`,
+        },
+        { minLevel: "mod" },
+      ).catch(noop);
       if (logChannel) {
         const details = meta?.userId
           ? `**Booster:** ${booster.emoji} ${booster.name}\n**Aktiviert von:** <@${meta.userId}>`
