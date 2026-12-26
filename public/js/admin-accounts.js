@@ -20,6 +20,7 @@
             await fetchLogs();
             if (!statsTimer) statsTimer = setInterval(fetchStats, 2000);
             if (!logsTimer) logsTimer = setInterval(fetchLogs, 2000);
+            if (typeof initPushUI === "function") initPushUI();
         }
         let adminAccounts = [];
         let accountFlow = null;
