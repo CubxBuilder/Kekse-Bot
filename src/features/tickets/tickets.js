@@ -15,6 +15,7 @@ import { config } from "../../core/config.js";
 import { EMBED_COLOR, noop } from "../../core/constants.js";
 import { getTickData, setTickData } from "../../core/stores.js";
 import { postTicketPanel, sendActionLog } from "../../dashboard/console.js";
+import { sendPushNotification } from "../../dashboard/push.js";
 import { getEcoData } from "../economy/bank.js";
 import { replyEphemeral } from "../moderation/moderation.js";
 import { archiveTicket } from "./archive.js";
@@ -337,6 +338,15 @@ export async function initTickets(client) {
         user,
         `Kategorie: \`${category}\`\nKanal: ${channel}`,
       );
+      sendPushNotification(
+        {
+          title: `Neues Ticket #${idString}`,
+          body: `${user.username} hat ein ${category}-Ticket eröffnet.`,
+          url: "/",
+          tag: `ticket-${idString}`,
+        },
+        { minLevel: "mod" },
+      ).catch(noop);
       return channel;
     } catch (error) {
       console.error("Fehler beim Erstellen des Tickets:", error);
