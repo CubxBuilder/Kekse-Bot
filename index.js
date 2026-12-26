@@ -47,7 +47,7 @@ import { initBugReport } from "./src/features/utility/bugreport.js";
 import { initAdminFun } from "./src/features/utility/fun.js";
 import { initHelp } from "./src/features/utility/help.js";
 import { initPing } from "./src/features/utility/ping.js";
-import { initRefunds } from "./src/features/utility/refunds.js";
+import { initCredits } from "./src/features/utility/credits.js";
 import { initRules } from "./src/features/utility/rules.js";
 import { search } from "./src/features/utility/search.js";
 import { initVerification } from "./src/features/utility/verification.js";
@@ -129,7 +129,7 @@ client.once("clientReady", async () => {
     wage().catch(console.error);
     initBugReport(client);
     initBackups(client);
-    initRefunds(client);
+    initCredits(client);
     initInventory(client);
     initTrade(client);
     initGoldenCookie(client);
