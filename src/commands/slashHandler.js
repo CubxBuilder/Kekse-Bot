@@ -63,7 +63,7 @@ import { blockUser } from "../features/tickets/tickets.js";
 import { runSlashBackups, startBackupRestore, takeBackupRestore } from "../features/utility/backups.js";
 import { runSlashBugReport } from "../features/utility/bugreport.js";
 import { handleSlashHelpCommand } from "../features/utility/help.js";
-import { runSlashRefund, runSlashRefundList } from "../features/utility/refunds.js";
+import { runSlashCredit, runSlashCreditList } from "../features/utility/credits.js";
 import { postRules } from "../features/utility/rules.js";
 client.on("interactionCreate", async (interaction) => {
   if (!interaction.isChatInputCommand()) return;
@@ -166,8 +166,8 @@ async function handleSlashCommand(interaction) {
     if (!result.ok) payload.flags = [MessageFlags.Ephemeral];
     return interaction.reply(payload);
   }
-  if (commandName === "refund") return runSlashRefund(interaction);
-  if (commandName === "refunds") return runSlashRefundList(interaction);
+  if (commandName === "credit") return runSlashCredit(interaction);
+  if (commandName === "credits") return runSlashCreditList(interaction);
   if (commandName === "member") {
     if (!member.roles.cache.has(config.roles.team)) {
       return replyEphemeral(interaction, "Du hast keine Berechtigung diesen Befehl zu nutzen.");
