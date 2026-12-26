@@ -191,7 +191,7 @@ export async function silvester2026(client) {
       if (!eco.username) eco.username = interaction.user.username;
       await setEcoData(userId, eco);
       await logTransaction(userId, 5000, "plus", "Silvester 2026");
-      await addXP(userId, 1000, client, "Silvester 2026");
+      await addXP(userId, 1000, client, "Silvester 2026", false);
       await updateInventory(userId, (inv) => {
         inv.items.newYearCookie = (inv.items.newYearCookie || 0) + 1;
       });
