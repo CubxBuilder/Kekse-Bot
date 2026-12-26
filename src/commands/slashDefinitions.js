@@ -692,12 +692,12 @@ const commands = [
     .setContexts(0)
     .setIntegrationTypes(0),
   new SlashCommandBuilder()
-    .setName("refund")
-    .setDescription("Erstelle eine Refund-Anfrage für einen Nutzer")
+    .setName("credit")
+    .setDescription("Schreibe einem Nutzer Kekse gut")
     .addUserOption((opt) =>
       opt
         .setName("nutzer")
-        .setDescription("Der Nutzer, der erstattet werden soll")
+        .setDescription("Der Nutzer, der Kekse erhalten soll")
         .setRequired(true),
     )
     .addIntegerOption((opt) =>
@@ -710,15 +710,15 @@ const commands = [
     .addStringOption((opt) =>
       opt
         .setName("beschreibung")
-        .setDescription("Grund der Erstattung")
+        .setDescription("Grund der Gutschrift")
         .setMaxLength(500)
-        .setRequired(false),
+        .setRequired(true),
     )
     .setContexts(0)
     .setIntegrationTypes(0),
   new SlashCommandBuilder()
-    .setName("refunds")
-    .setDescription("Zeigt die offenen Refund-Anfragen")
+    .setName("credits")
+    .setDescription("Zeigt die offenen Gutschriften")
     .setContexts(0)
     .setIntegrationTypes(0),
   new SlashCommandBuilder()
