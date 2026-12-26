@@ -11,6 +11,7 @@ app.use(
     maxAge: "1d",
     setHeaders(res, file) {
       if (/\.(html|js|css)$/i.test(file)) res.setHeader("Cache-Control", "no-cache");
+      if (file.endsWith("sw.js")) res.setHeader("Service-Worker-Allowed", "/");
     },
   }),
 );
