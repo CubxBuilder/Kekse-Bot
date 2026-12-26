@@ -12,7 +12,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black" />
     <meta name="apple-mobile-web-app-title" content="Kekse Bot" />
-    <link rel="stylesheet" href="css/dashboard.css?v=2" />
+    <link rel="stylesheet" href="css/dashboard.css?v=3" />
 </head>
 <body>
     <div id="dashboard-shell">
@@ -20,7 +20,12 @@
             <img src="../icon.png" class="icon" />
             <h1>Kekse Bot</h1>
             <h1>Dashboard</h1>
-            <button id="logout-button">Abmelden</button>
+            <div class="header-actions">
+                <button id="pwa-install-button" class="header-btn" hidden>Installieren</button>
+                <button id="push-test-button" class="header-btn" hidden>Test</button>
+                <button id="push-button" class="header-btn" hidden>Push: Aus</button>
+                <button id="logout-button">Abmelden</button>
+            </div>
         </header>
         <main>
             <article id="server-statistics">
@@ -311,14 +316,15 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
     <script
         src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
-    <script src="js/state.js?v=2"></script>
-    <script src="js/console.js?v=2"></script>
-    <script src="js/admin-accounts.js?v=2"></script>
-    <script src="js/auth.js?v=2"></script>
-    <script src="js/markdown.js?v=2"></script>
-    <script src="js/stats-logs.js?v=2"></script>
-    <script src="js/users.js?v=2"></script>
-    <script src="js/tickets.js?v=2"></script>
+    <script src="js/state.js?v=3"></script>
+    <script src="js/console.js?v=3"></script>
+    <script src="js/admin-accounts.js?v=3"></script>
+    <script src="js/push.js?v=3"></script>
+    <script src="js/auth.js?v=3"></script>
+    <script src="js/markdown.js?v=3"></script>
+    <script src="js/stats-logs.js?v=3"></script>
+    <script src="js/users.js?v=3"></script>
+    <script src="js/tickets.js?v=3"></script>
 </body>
 </html>
 
