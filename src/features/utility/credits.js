@@ -5,12 +5,12 @@ import {
   ButtonStyle,
   ChannelType,
   EmbedBuilder,
+  MessageFlags,
   StringSelectMenuBuilder,
 } from "discord.js";
 import { client } from "../../core/client.js";
 import { config } from "../../core/config.js";
 import {
-  ACCOUNT_REQUIRED_TEXT,
   EMBED_COLOR,
   GUILD_ID,
   TIMEZONE,
@@ -23,53 +23,56 @@ import { dbGet, dbSet } from "../../core/database.js";
 import { withUserLock } from "../../core/locks.js";
 import { logDateString, readLogFile } from "../../core/logger.js";
 import { sendDashboardDm } from "../../dashboard/auth.js";
-import { resolveAccountId } from "../economy/bank.js";
+import { addBalance, getEcoData, resolveAccountId } from "../economy/bank.js";
 import { formatNumber } from "../economy/shop.js";
 import { adjustBalance } from "../economy/trade.js";
 import { denyReply, parseDiscordId, replyEphemeral } from "../moderation/moderation.js";
 import { clipText, fitLines, singleLine } from "./bugreport.js";
-const REFUND_MAX_AMOUNT = 50000;
-const REFUND_MAX_OPEN_TOTAL = 100000;
-async function startRefund(ctx) {
+async function startCredit(ctx) {
   if (!ctx.member.roles.cache.has(config.roles.team)) {
     return ctx.say("Du hast keine Berechtigung diesen Befehl zu nutzen.");
   }
   const userId = parseDiscordId(ctx.targetArg);
   const amount = ctx.amount;
   const description = clipText(String(ctx.description || "").trim(), 500);
-  if (!userId || isNaN(amount) || amount <= 0) {
-    return ctx.say("Nutzung: `!refund @User <Anzahl> <Beschreibung>`");
+  if (!userId || !Number.isSafeInteger(amount) || amount <= 0 || !description) {
+    return ctx.say("Nutzung: `!credit @User <Betrag> <Beschreibung>`");
   }
-  if (!ctx.member.roles.cache.has(config.roles.economy)) {
-    return ctx.say(ACCOUNT_REQUIRED_TEXT);
-  }
-  if (amount > REFUND_MAX_AMOUNT) {
-    return ctx.say(
-      `Ein Refund darf höchstens ${formatNumber(REFUND_MAX_AMOUNT)} Kekse betragen.`,
-    );
+  if (resolveAccountId(userId) === resolveAccountId(ctx.userId)) {
+    return ctx.say("Du kannst dir nicht selbst Kekse gutschreiben.");
   }
   const target = await client.users.fetch(userId).catch(returnNull);
   if (!target) return ctx.say("User nicht gefunden.");
+  const targetData = await getEcoData(userId);
+  if (!targetData || !targetData.username || targetData.blocked) {
+    return ctx.say("Der User hat kein aktives Bankkonto oder sein Konto ist gesperrt.");
+  }
+  if (!Number.isSafeInteger((targetData.balance || 0) + amount)) {
+    return ctx.say("Der Betrag ist zu groß für den Kontostand.");
+  }
+  let newBalance;
+  try {
+    newBalance = await addBalance(
+      userId,
+      amount,
+      clipText(`Gutschrift (${ctx.username}): ${description}`, 120),
+    );
+  } catch (error) {
+    return ctx.say(error.message || "Die Gutschrift konnte nicht durchgeführt werden.");
+  }
   const [logs, messages, bank] = await Promise.all([
-    collectRefundLogs(userId, target.username),
+    collectCreditLogs(userId, target.username),
     collectUserMessages(ctx.guild, userId, 10),
     collectBankLogs(userId, 10),
   ]);
-  const id = await updateRefunds(function (data) {
-    const openTotal = Object.values(data.items)
-      .filter(function (item) {
-        return item.modId === ctx.userId;
-      })
-      .reduce(function (sum, item) {
-        return sum + (item.amount || 0);
-      }, 0);
-    if (openTotal + amount > REFUND_MAX_OPEN_TOTAL) return null;
+  const id = await updateCredits(function (data) {
     data.lastId += 1;
     const newId = String(data.lastId);
     data.items[newId] = {
       id: newId,
       amount,
-      description: description || null,
+      newBalance,
+      description,
       modId: ctx.userId,
       modName: ctx.username,
       userId,
@@ -82,43 +85,61 @@ async function startRefund(ctx) {
     };
     return newId;
   });
-  if (!id) {
-    return ctx.say(
-      `Deine offenen Refunds dürfen zusammen höchstens ${formatNumber(REFUND_MAX_OPEN_TOTAL)} Kekse betragen.`,
-    );
+  await ctx.cleanup();
+  const embed = new EmbedBuilder()
+    .setColor(EMBED_COLOR)
+    .setTitle("Gutschrift")
+    .setDescription(
+      `**An:** <@${userId}> (${target.username})\n` +
+      `**Betrag:** +${formatNumber(amount)} Kekse\n` +
+      `**Neuer Kontostand:** ${formatNumber(newBalance)} Kekse\n` +
+      `**Beschreibung:** ${description}\n` +
+      `**Von:** <@${ctx.userId}>`,
+    )
+    .setFooter({ text: `Kekse Bot | Economy System | #${id}` })
+    .setTimestamp();
+  if (ctx.channel && typeof ctx.channel.send === "function") {
+    await ctx.channel.send({ embeds: [embed] }).catch(noop);
   }
-  await withUserLock(ctx.userId, async () => {
-    await adjustBalance(ctx.userId, amount, `Refund-Guthaben #${id}`);
-  });
   console.log(
-    `<@${ctx.userId}> hat Refund-Request #${id} über ${amount} Kekse für <@${userId}> erstellt.`,
+    `<@${ctx.userId}> hat <@${userId}> ${amount} Kekse gutgeschrieben (Credit #${id}, Grund: ${description}).`,
   );
-  return ctx.say(`Refund-Request **#${id}** erstellt. **${formatNumber(amount)} Kekse** wurden deinem Konto gutgeschrieben.`);
+  await sendCreditLog(
+    "erstellt",
+    { id, modName: ctx.username, userName: target.username, amount, description, newBalance },
+    ctx.actorUser,
+  );
 }
-export async function runSlashRefund(interaction) {
+export async function runSlashCredit(interaction) {
+  await interaction.deferReply({ flags: [MessageFlags.Ephemeral] });
   const target = interaction.options.getUser("nutzer");
-  return startRefund({
+  return startCredit({
     userId: interaction.user.id,
     username: interaction.user.username,
+    actorUser: interaction.user,
     member: interaction.member,
     guild: interaction.guild,
+    channel: interaction.channel,
     targetArg: target.id,
-    amount: interaction.options.getInteger("anzahl"),
+    amount: interaction.options.getInteger("betrag"),
     description: interaction.options.getString("beschreibung"),
     say: function (text) {
-      return replyEphemeral(interaction, text);
+      return interaction.editReply({ content: text });
+    },
+    cleanup: function () {
+      return interaction.deleteReply().catch(noop);
     },
   });
 }
-async function startRefundList(ctx) {
+async function startCreditList(ctx) {
   if (!ctx.member.roles.cache.has(config.roles.admin)) {
     return ctx.say("Du hast keine Berechtigung diesen Befehl zu nutzen.");
   }
-  const items = Object.values(await readRefunds())
+  const items = Object.values(await readCredits())
     .sort((a, b) => b.createdAt - a.createdAt)
     .slice(0, 25);
   if (!items.length) {
-    const empty = await ctx.send("Es gibt keine offenen Refund-Requests.");
+    const empty = await ctx.send("Es gibt keine offenen Gutschriften.");
     return setTimeout(() => {
       empty.delete().catch(noop);
       ctx.cleanup();
@@ -126,13 +147,13 @@ async function startRefundList(ctx) {
   }
   const embed = new EmbedBuilder()
     .setColor(EMBED_COLOR)
-    .setTitle("Offene Refund-Requests")
+    .setTitle("Offene Gutschriften")
     .setDescription(
       clipText(
         items
           .map(
             (r) =>
-              `**#${r.id}** | <@${r.modId}> → <@${r.userId}> | ${formatNumber(r.amount)} Kekse | <t:${Math.floor(r.createdAt / 1000)}:R>`,
+              `**#${r.id}** | <@${r.modId}> → <@${r.userId}> | +${formatNumber(r.amount)} Kekse | <t:${Math.floor(r.createdAt / 1000)}:R>`,
           )
           .join("\n"),
         4000,
@@ -142,12 +163,12 @@ async function startRefundList(ctx) {
       text: "Kekse Clan",
     });
   const select = new StringSelectMenuBuilder()
-    .setCustomId("refunds_select")
-    .setPlaceholder("Request auswählen")
+    .setCustomId("credits_select")
+    .setPlaceholder("Gutschrift auswählen")
     .addOptions(
       items.map((r) => ({
         label: clipText(
-          `#${r.id} | ${r.userName} | ${formatNumber(r.amount)} Kekse`,
+          `#${r.id} | ${r.userName} | +${formatNumber(r.amount)} Kekse`,
           100,
         ),
         description: clipText(
@@ -163,7 +184,7 @@ async function startRefundList(ctx) {
       new ActionRowBuilder().addComponents(select),
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
-          .setCustomId("refunds_cancel")
+          .setCustomId("credits_cancel")
           .setLabel("Abbrechen")
           .setStyle(ButtonStyle.Danger),
       ),
@@ -174,22 +195,22 @@ async function startRefundList(ctx) {
     idle: 60000,
   });
   collector.on("collect", async (interaction) => {
-    if (interaction.customId === "refunds_cancel") {
+    if (interaction.customId === "credits_cancel") {
       await interaction.deferUpdate().catch(noop);
       return collector.stop("cancel");
     }
     const id = interaction.values[0];
-    const request = (await readRefunds())[id];
+    const request = (await readCredits())[id];
     if (!request) {
-      return replyEphemeral(interaction, "Diese Request existiert nicht mehr.");
+      return replyEphemeral(interaction, "Diese Gutschrift existiert nicht mehr.");
     }
-    const sent = await sendRefundDm(interaction.user, request);
+    const sent = await sendCreditDm(interaction.user, request);
     if (!sent) {
       return replyEphemeral(interaction, "Die DM konnte nicht zugestellt werden. Erlaube Direktnachrichten und versuche es erneut.");
     }
     await interaction.deferUpdate().catch(noop);
     console.log(
-      `<@${interaction.user.id}> hat Refund-Request #${id} angefordert.`,
+      `<@${interaction.user.id}> hat Gutschrift #${id} angefordert.`,
     );
     collector.stop("selected");
   });
@@ -198,8 +219,8 @@ async function startRefundList(ctx) {
     ctx.cleanup();
   });
 }
-export async function runSlashRefundList(interaction) {
-  return startRefundList({
+export async function runSlashCreditList(interaction) {
+  return startCreditList({
     userId: interaction.user.id,
     member: interaction.member,
     say: function (text) {
@@ -214,33 +235,33 @@ export async function runSlashRefundList(interaction) {
     },
   });
 }
-let refundQueue = Promise.resolve();
-function updateRefunds(mutator) {
-  const run = refundQueue.then(async function () {
-    const data = (await dbGet("refunds", "requests")) || {};
+let creditQueue = Promise.resolve();
+function updateCredits(mutator) {
+  const run = creditQueue.then(async function () {
+    const data = (await dbGet("credits", "requests")) || {};
     if (!data.items) data.items = {};
     if (!data.lastId) data.lastId = 0;
     const result = await mutator(data);
-    await dbSet("refunds", "requests", data);
+    await dbSet("credits", "requests", data);
     return result;
   });
-  refundQueue = run.catch(noop);
+  creditQueue = run.catch(noop);
   return run;
 }
-async function readRefunds() {
-  const data = (await dbGet("refunds", "requests")) || {};
+async function readCredits() {
+  const data = (await dbGet("credits", "requests")) || {};
   return data.items || {};
 }
-function formatRefundTime(timestamp) {
+function formatCreditTime(timestamp) {
   return new Date(timestamp).toLocaleString("de-DE", {
     timeZone: TIMEZONE,
   });
 }
 function bankLine(entry) {
   const sign = entry.type === "plus" ? "+" : entry.type === "minus" ? "-" : "";
-  return `[${formatRefundTime(entry.timestamp)}] ${sign}${entry.amount} ${singleLine(entry.description)}`;
+  return `[${formatCreditTime(entry.timestamp)}] ${sign}${entry.amount} ${singleLine(entry.description)}`;
 }
-async function collectRefundLogs(userId, username) {
+async function collectCreditLogs(userId, username) {
   const yesterday = await readLogFile(
     logDateString(new Date(Date.now() - 86400000)),
   );
@@ -315,19 +336,19 @@ async function collectUserMessages(guild, userId, count) {
     })
     .slice(0, count);
 }
-async function sendRefundDm(user, request) {
+async function sendCreditDm(user, request) {
   const logLines = request.logs.map(function (e) {
-    return `[${formatRefundTime(e.t)}] ${singleLine(e.m)}`;
+    return `[${formatCreditTime(e.t)}] ${singleLine(e.m)}`;
   });
   const bankLines = request.bank.map(bankLine);
   const messageLines = request.messages.map(function (m) {
-    return `[${formatRefundTime(m.t)}] #${m.channel}: ${m.text}`;
+    return `[${formatCreditTime(m.t)}] #${m.channel}: ${m.text}`;
   });
   const embed = new EmbedBuilder()
     .setColor(EMBED_COLOR)
-    .setTitle(`Refund-Request #${request.id}`)
+    .setTitle(`Gutschrift #${request.id}`)
     .setDescription(
-      `**Moderator:** <@${request.modId}> (${request.modName})\n**User:** <@${request.userId}> (${request.userName})\n**Betrag:** ${formatNumber(request.amount)} Kekse\n**Beschreibung:** ${request.description || "Keine"}\n**Erstellt:** <t:${Math.floor(request.createdAt / 1000)}:F>\n**Fehler im Log:** ${request.errors.length ? "Ja (Anhang)" : "Nein"}`,
+      `**Moderator:** <@${request.modId}> (${request.modName})\n**User:** <@${request.userId}> (${request.userName})\n**Betrag:** +${formatNumber(request.amount)} Kekse\n**Neuer Kontostand:** ${formatNumber(request.newBalance || 0)} Kekse\n**Beschreibung:** ${request.description || "Keine"}\n**Erstellt:** <t:${Math.floor(request.createdAt / 1000)}:F>\n**Fehler im Log:** ${request.errors.length ? "Ja (Anhang)" : "Nein"}`,
     )
     .addFields(
       {
@@ -343,27 +364,27 @@ async function sendRefundDm(user, request) {
         value: "```" + fitLines(messageLines, 980) + "```",
       },
     )
-    .setFooter({ text: "Kekse Bot | Refund System" })
+    .setFooter({ text: "Kekse Bot | Credit System" })
     .setTimestamp();
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
-      .setCustomId(`refund_accept_${request.id}`)
-      .setLabel("Accept")
+      .setCustomId(`credit_accept_${request.id}`)
+      .setLabel("Bestätigen")
       .setStyle(ButtonStyle.Success),
     new ButtonBuilder()
-      .setCustomId(`refund_decline_${request.id}`)
-      .setLabel("Decline")
+      .setCustomId(`credit_revert_${request.id}`)
+      .setLabel("Rückgängig")
       .setStyle(ButtonStyle.Danger),
     new ButtonBuilder()
-      .setCustomId(`refund_stop_${request.id}`)
-      .setLabel("Stop")
+      .setCustomId(`credit_stop_${request.id}`)
+      .setLabel("Schließen")
       .setStyle(ButtonStyle.Secondary),
   );
   const payload = { embeds: [embed], components: [row] };
   if (request.errors.length) {
     const text = request.errors
       .map(function (e) {
-        return `[${formatRefundTime(e.t)}] ${e.m}`;
+        return `[${formatCreditTime(e.t)}] ${e.m}`;
       })
       .join("\n\n");
     payload.files = [
@@ -376,48 +397,56 @@ async function sendRefundDm(user, request) {
     .send(payload)
     .then(returnTrue, returnFalse);
 }
-async function sendRefundLog(state, request, admin) {
+async function sendCreditLog(state, request, actor) {
   console.log(
-    `Refund #${request.id} (Moderator: ${request.modName}, User: ${request.userName}, Betrag: ${request.amount} Kekse) wurde von ${admin.username} ${state}.`,
+    `Credit #${request.id} (Moderator: ${request.modName}, User: ${request.userName}, Betrag: ${request.amount} Kekse) wurde von ${actor.username} ${state}.`,
   );
   const logChannel = client.channels.cache.get(config.channels.logs);
   if (!logChannel) return;
   const logEmbed = new EmbedBuilder()
     .setColor(EMBED_COLOR)
     .setAuthor({
-      name: admin.username,
-      iconURL: admin.displayAvatarURL({ size: 512 }),
+      name: actor.username,
+      iconURL: actor.displayAvatarURL({ size: 512 }),
     })
     .setDescription(
-      `**Aktion:** \`Refund ${state}\`\n**Moderator:** ${request.modName}\n**User:** ${request.userName}\n**Betrag:** ${formatNumber(request.amount)} Kekse\n**Beschreibung:** ${request.description || "Keine"}\n**Administrator:** ${admin.username}`,
+      `**Aktion:** \`Credit ${state}\`\n**Moderator:** ${request.modName}\n**User:** ${request.userName}\n**Betrag:** +${formatNumber(request.amount)} Kekse\n**Beschreibung:** ${request.description || "Keine"}\n**Ausgeführt von:** ${actor.username}`,
     )
-    .setFooter({ text: "Kekse Bot | Refund System" })
+    .setFooter({ text: "Kekse Bot | Credit System" })
     .setTimestamp();
   await logChannel.send({ embeds: [logEmbed] }).catch(noop);
 }
-export function initRefunds(client) {
+export function initCredits(client) {
   client.on("messageCreate", async (msg) => {
     if (msg.author.bot || !msg.guild || !msg.member) return;
-    if (!/^!refund(\s|$)/i.test(msg.content)) return;
+    if (!/^!credit(\s|$)/i.test(msg.content)) return;
     const args = msg.content.trim().split(/\s+/);
     args.shift();
-    return startRefund({
+    const targetArg = args.shift();
+    const rawAmount = args.shift();
+    const amount = /^\d+$/.test(String(rawAmount || "")) ? Number(rawAmount) : NaN;
+    return startCredit({
       userId: msg.author.id,
       username: msg.author.username,
+      actorUser: msg.author,
       member: msg.member,
       guild: msg.guild,
-      targetArg: args.shift(),
-      amount: parseInt(args.shift()),
+      channel: msg.channel,
+      targetArg,
+      amount,
       description: args.join(" "),
       say: function (text) {
         return denyReply(msg, text);
+      },
+      cleanup: function () {
+        return msg.delete().catch(noop);
       },
     });
   });
   client.on("messageCreate", async (msg) => {
     if (msg.author.bot || !msg.guild || !msg.member) return;
-    if (!/^!refunds\s*$/i.test(msg.content)) return;
-    return startRefundList({
+    if (!/^!credits\s*$/i.test(msg.content)) return;
+    return startCreditList({
       userId: msg.author.id,
       member: msg.member,
       say: function (text) {
@@ -434,7 +463,7 @@ export function initRefunds(client) {
   client.on("interactionCreate", async (interaction) => {
     if (!interaction.isButton()) return;
     const match = interaction.customId.match(
-      /^refund_(accept|decline|stop)_(\d+)$/,
+      /^credit_(accept|revert|stop)_(\d+)$/,
     );
     if (!match) return;
     const action = match[1];
@@ -450,7 +479,7 @@ export function initRefunds(client) {
     if (action === "stop") {
       return interaction.message.delete().catch(noop);
     }
-    const request = await updateRefunds((data) => {
+    const request = await updateCredits((data) => {
       const item = data.items[id];
       delete data.items[id];
       return item || null;
@@ -459,28 +488,34 @@ export function initRefunds(client) {
       interaction
         .editReply({ content, embeds: [], components: [], attachments: [] })
         .catch(noop);
-    if (!request) return finish("Diese Request existiert nicht mehr.");
+    if (!request) return finish("Diese Gutschrift existiert nicht mehr.");
     if (action === "accept") {
-      await sendRefundLog("genehmigt", request, interaction.user);
+      await sendCreditLog("bestätigt", request, interaction.user);
       await sendDashboardDm(
         request.modId,
-        `Dein Refund **#${request.id}** über **${formatNumber(request.amount)} Kekse** für ${request.userName} wurde von einem Administrator geprüft und genehmigt.`,
+        `Deine Gutschrift **#${request.id}** über **${formatNumber(request.amount)} Kekse** für ${request.userName} wurde von einem Administrator geprüft und bestätigt.`,
       );
-      return finish(`Refund #${request.id} wurde genehmigt.`);
+      return finish(`Gutschrift #${request.id} wurde bestätigt.`);
     }
-    const modBalance = await withUserLock(request.modId, async () => {
+    const targetBalance = await withUserLock(request.userId, async () => {
+      const data = await getEcoData(request.userId);
+      if (!data || !data.username) return null;
       return adjustBalance(
-        request.modId,
+        request.userId,
         -request.amount,
-        `Refund #${request.id} abgelehnt`,
+        `Gutschrift #${request.id} rückgängig`,
       );
     });
-    await sendRefundLog("abgelehnt", request, interaction.user);
+    await sendCreditLog("rückgängig gemacht", request, interaction.user);
+    const balanceNote =
+      targetBalance === null
+        ? " (Konto nicht mehr vorhanden, kein Abzug möglich)"
+        : ` (neuer Kontostand des Users: **${formatNumber(targetBalance)} Kekse**)`;
     await sendDashboardDm(
       request.modId,
-      `Dein Refund **#${request.id}** über **${formatNumber(request.amount)} Kekse** für ${request.userName} wurde von einem Administrator geprüft und abgelehnt. Der Betrag wurde von deinem Konto abgezogen. Neuer Kontostand: **${formatNumber(modBalance)} Kekse**`,
+      `Deine Gutschrift **#${request.id}** über **${formatNumber(request.amount)} Kekse** für ${request.userName} wurde von einem Administrator rückgängig gemacht.${balanceNote}`,
     );
-    await finish(`Refund #${request.id} wurde abgelehnt.`);
+    await finish(`Gutschrift #${request.id} wurde rückgängig gemacht.${balanceNote}`);
     const files = [];
     for (const [label, uid] of [
       ["moderator", request.modId],
@@ -496,7 +531,7 @@ export function initRefunds(client) {
     }
     await interaction.user
       .send({
-        content: `**Refund #${request.id} abgelehnt.**\nBank-Logs von Moderator ${request.modName} (${request.modId}) und User ${request.userName} (${request.userId}):`,
+        content: `**Gutschrift #${request.id} rückgängig gemacht.**\nBank-Logs von Moderator ${request.modName} (${request.modId}) und User ${request.userName} (${request.userId}):`,
         files,
       })
       .catch(noop);
