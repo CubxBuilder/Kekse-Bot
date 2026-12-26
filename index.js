@@ -33,7 +33,6 @@ import { initInventory } from "./src/features/economy/inventory.js";
 import { initTrade } from "./src/features/economy/trade.js";
 import { wage } from "./src/features/economy/wage.js";
 import { wither } from "./src/features/economy/wither.js";
-import { advent2026 } from "./src/features/events/advent2026.js";
 import { silvester2026 } from "./src/features/events/silvester2026.js";
 import { initAuditLogs } from "./src/features/moderation/auditLogs.js";
 import { clear } from "./src/features/moderation/clear.js";
@@ -112,7 +111,6 @@ client.once("clientReady", async () => {
     await handleSystemCommand(client);
     search(client);
     await wither(client);
-    await advent2026(client);
     await silvester2026(client);
     startVoiceXpTracker(client);
     checkShopExpirations().catch(console.error);
