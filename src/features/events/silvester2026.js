@@ -44,7 +44,7 @@ export async function silvester2026(client) {
     const embed = new EmbedBuilder()
       .setColor(EMBED_COLOR)
       .setTitle("🎆 Silvester 2026")
-      .setDescription(`\n# \u2800\u2800\u2800\u2800${countdown}\n\u200B`)
+      .setDescription(`# \u2800\u2800${countdown}\n\u200B`)
       .setFooter({ text: "Kekse Bot | Silvester 2026" });
     const button = new ButtonBuilder()
       .setCustomId(CUSTOM_ID)
