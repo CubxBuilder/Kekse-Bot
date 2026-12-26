@@ -1,7 +1,8 @@
 import { EmbedBuilder, MessageFlags } from "discord.js";
 import { client } from "../../core/client.js";
 import { config } from "../../core/config.js";
-import { TIMEZONE, returnFalse, returnNull, returnTrue } from "../../core/constants.js";
+import { TIMEZONE, noop, returnFalse, returnNull, returnTrue } from "../../core/constants.js";
+import { sendPushNotification } from "../../dashboard/push.js";
 import { logDateString, readLogFile } from "../../core/logger.js";
 import { denyReply } from "../moderation/moderation.js";
 const bugReportCooldown = new Map();
@@ -123,6 +124,15 @@ async function startBugReport(ctx) {
     return ctx.say("Der Bugreport konnte nicht zugestellt werden. Bitte erstelle ein Ticket um den Bug zu melden.");
   }
   console.log(`<@${ctx.userId}> hat einen Bugreport gesendet.`);
+  sendPushNotification(
+    {
+      title: "Neuer Bugreport",
+      body: `${ctx.username}: ${clipText(description || "Keine Beschreibung angegeben.", 120)}`,
+      url: "/",
+      tag: `bugreport-${ctx.userId}`,
+    },
+    { minLevel: "super" },
+  ).catch(noop);
   return ctx.say("Danke! Dein Bugreport wurde an die Systemadministration gesendet.");
 }
 export function initBugReport(client) {
