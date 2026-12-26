@@ -36,7 +36,7 @@ async function startCredit(ctx) {
   const amount = ctx.amount;
   const description = clipText(String(ctx.description || "").trim(), 500);
   if (!userId || !Number.isSafeInteger(amount) || amount <= 0 || !description) {
-    return ctx.say("Nutzung: `!credit @User <Betrag> <Beschreibung>`");
+    return ctx.say("Nutzung: `!credit @User <Anzahl> <Beschreibung>`");
   }
   if (resolveAccountId(userId) === resolveAccountId(ctx.userId)) {
     return ctx.say("Du kannst dir nicht selbst Kekse gutschreiben.");
@@ -48,7 +48,7 @@ async function startCredit(ctx) {
     return ctx.say("Der User hat kein aktives Bankkonto oder sein Konto ist gesperrt.");
   }
   if (!Number.isSafeInteger((targetData.balance || 0) + amount)) {
-    return ctx.say("Der Betrag ist zu groß für den Kontostand.");
+    return ctx.say("Die Anzahl ist zu groß für den Kontostand.");
   }
   let newBalance;
   try {
@@ -91,7 +91,7 @@ async function startCredit(ctx) {
     .setTitle("Gutschrift")
     .setDescription(
       `**An:** <@${userId}> (${target.username})\n` +
-      `**Betrag:** +${formatNumber(amount)} Kekse\n` +
+      `**Anzahl:** +${formatNumber(amount)} Kekse\n` +
       `**Neuer Kontostand:** ${formatNumber(newBalance)} Kekse\n` +
       `**Beschreibung:** ${description}\n` +
       `**Von:** <@${ctx.userId}>`,
@@ -121,7 +121,7 @@ export async function runSlashCredit(interaction) {
     guild: interaction.guild,
     channel: interaction.channel,
     targetArg: target.id,
-    amount: interaction.options.getInteger("betrag"),
+    amount: interaction.options.getInteger("anzahl"),
     description: interaction.options.getString("beschreibung"),
     say: function (text) {
       return interaction.editReply({ content: text });
@@ -347,8 +347,8 @@ async function sendCreditDm(user, request) {
   const embed = new EmbedBuilder()
     .setColor(EMBED_COLOR)
     .setTitle(`Gutschrift #${request.id}`)
-    .setDescription(
-      `**Moderator:** <@${request.modId}> (${request.modName})\n**User:** <@${request.userId}> (${request.userName})\n**Betrag:** +${formatNumber(request.amount)} Kekse\n**Neuer Kontostand:** ${formatNumber(request.newBalance || 0)} Kekse\n**Beschreibung:** ${request.description || "Keine"}\n**Erstellt:** <t:${Math.floor(request.createdAt / 1000)}:F>\n**Fehler im Log:** ${request.errors.length ? "Ja (Anhang)" : "Nein"}`,
+    .setDescription
+      `**Moderator:** <@${request.modId}> (${request.modName})\n**User:** <@${request.userId}> (${request.userName})\n**Anzahl:** +${formatNumber(request.amount)} Kekse\n**Neuer Kontostand:** ${formatNumber(request.newBalance || 0)} Kekse\n**Beschreibung:** ${request.description || "Keine"}\n**Erstellt:** <t:${Math.floor(request.createdAt / 1000)}:F>\n**Fehler im Log:** ${request.errors.length ? "Ja (Anhang)" : "Nein"}`,
     )
     .addFields(
       {
@@ -399,7 +399,7 @@ async function sendCreditDm(user, request) {
 }
 async function sendCreditLog(state, request, actor) {
   console.log(
-    `Credit #${request.id} (Moderator: ${request.modName}, User: ${request.userName}, Betrag: ${request.amount} Kekse) wurde von ${actor.username} ${state}.`,
+    `Credit #${request.id} (Moderator: ${request.modName}, User: ${request.userName}, Anzahl: ${request.amount} Kekse) wurde von ${actor.username} ${state}.`,
   );
   const logChannel = client.channels.cache.get(config.channels.logs);
   if (!logChannel) return;
@@ -410,7 +410,7 @@ async function sendCreditLog(state, request, actor) {
       iconURL: actor.displayAvatarURL({ size: 512 }),
     })
     .setDescription(
-      `**Aktion:** \`Credit ${state}\`\n**Moderator:** ${request.modName}\n**User:** ${request.userName}\n**Betrag:** +${formatNumber(request.amount)} Kekse\n**Beschreibung:** ${request.description || "Keine"}\n**Ausgeführt von:** ${actor.username}`,
+      `**Aktion:** \`Credit ${state}\`\n**Moderator:** ${request.modName}\n**User:** ${request.userName}\n**Anzahl:** +${formatNumber(request.amount)} Kekse\n**Beschreibung:** ${request.description || "Keine"}\n**Ausgeführt von:** ${actor.username}`,
     )
     .setFooter({ text: "Kekse Bot | Credit System" })
     .setTimestamp();
