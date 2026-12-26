@@ -1,6 +1,7 @@
 import { client } from "../../core/client.js";
 import { config } from "../../core/config.js";
 import { TIMEZONE } from "../../core/constants.js";
+import { getBoosterMultiplier } from "../economy/boosters.js";
 import { adjustBalance } from "../economy/trade.js";
 export function initAdminFun(client) {
   let isMarathonRunning = false;
@@ -54,8 +55,9 @@ export function initAdminFun(client) {
             } else {
               clearInterval(interval);
               await animMessage.edit(renderFrame(currentStep, true));
-              await adjustBalance(msg.author.id, 10, "AdminFun (Marathon)");
-              await msg.reply('Du hast 10 Kekse gefunden!');
+              const marathonReward = 10 * getBoosterMultiplier("money");
+              await adjustBalance(msg.author.id, marathonReward, "AdminFun (Marathon)");
+              await msg.reply(`Du hast ${marathonReward} Kekse gefunden!`);
               isMarathonRunning = false;
             }
           } catch {
