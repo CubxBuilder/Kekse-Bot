@@ -24,6 +24,7 @@ import {
 } from "./core.js";
 import { shuffle } from "../community/giveaways.js";
 import { addBalance, getEcoData, removeBalance, setEcoData } from "../economy/bank.js";
+import { getBoosterMultiplier } from "../economy/boosters.js";
 import { adjustBalance } from "../economy/trade.js";
 const SLOT_REEL = [
   { emoji: "🍒", stops: 22, multiplier: 8 },
@@ -242,7 +243,8 @@ async function playHighLow(userId, betAmount, startBalance, limitText, reply) {
     chain = chain
       .then(() =>
         withUserLock(userId, async () => {
-          const total = reason !== "wrong" && streak > 0 ? possible() : 0;
+          const rawTotal = reason !== "wrong" && streak > 0 ? possible() : 0;
+          const total = boostCasinoTotal(rawTotal, betAmount);
           const balance = await payout(total);
           if (balance === null) {
             console.error(
@@ -302,11 +304,11 @@ function buildCrashEmbed(state) {
       .setColor(0x333333);
   }
   if (state.cashedAt !== null && state.cashedAt !== undefined) {
-    const win = Math.floor(state.bet * state.cashedAt);
+    const profit = state.net !== undefined ? state.net : Math.floor(state.bet * state.cashedAt) - state.bet;
     return new EmbedBuilder()
       .setTitle("Cash Out!")
       .setDescription(
-        `Ausgecasht bei **${state.cashedAt.toFixed(2)}x**!\n\nGewinn: **+${win - state.bet} Kekse**\nNeuer Kontostand: **${state.balance} Kekse**`,
+        `Ausgecasht bei **${state.cashedAt.toFixed(2)}x**!\n\nGewinn: **+${profit} Kekse**\nNeuer Kontostand: **${state.balance} Kekse**`,
       )
       .setColor(0x333333);
   }
@@ -360,7 +362,8 @@ async function playCrash(userId, betAmount, startBalance, reply) {
     clearInterval(intervalHandle);
     collector.stop("done");
     crashGames.delete(userId);
-    const total = cashedAt === null ? 0 : Math.floor(betAmount * cashedAt);
+    const rawTotal = cashedAt === null ? 0 : Math.floor(betAmount * cashedAt);
+    const total = boostCasinoTotal(rawTotal, betAmount);
     let balance;
     try {
       balance = await withUserLock(userId, async function () {
@@ -389,6 +392,7 @@ async function playCrash(userId, betAmount, startBalance, reply) {
             bet: betAmount,
             crashPoint,
             cashedAt,
+            net,
             balance,
             crashed: cashedAt === null,
           }),
@@ -519,7 +523,7 @@ async function playBlackjack(userId, betAmount, startBalance, reply) {
       total = betAmount;
       status = "Beide haben Blackjack! Unentschieden.";
     } else if (playerBlackjack) {
-      total = betAmount + Math.floor(betAmount * 1.5);
+      total = boostCasinoTotal(betAmount + Math.floor(betAmount * 1.5), betAmount);
       status = "Blackjack! Du erhältst das 1.5-fache deines Einsatzes.";
     }
     const balance = await credit(total);
@@ -563,10 +567,10 @@ async function playBlackjack(userId, betAmount, startBalance, reply) {
       while (score(dealerHand) < 17) dealerHand.push(deck.pop());
       const dealerScore = score(dealerHand);
       if (dealerScore > 21) {
-        total = betAmount * 2;
+        total = boostCasinoTotal(betAmount * 2, betAmount);
         status = "Dealer überkauft! Du gewinnst!";
       } else if (playerScore > dealerScore) {
-        total = betAmount * 2;
+        total = boostCasinoTotal(betAmount * 2, betAmount);
         status = "Mehr Punkte als der Dealer. Du gewinnst!";
       } else if (playerScore < dealerScore) {
         status = "Dealer hat mehr Punkte. Verloren!";
@@ -600,6 +604,11 @@ export const CASINO_USAGE = {
 const ROULETTE_RED = new Set([
   1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36,
 ]);
+function boostCasinoTotal(total, betAmount) {
+  const profit = total - betAmount;
+  if (profit <= 0) return total;
+  return betAmount + profit * getBoosterMultiplier("money");
+}
 async function applyCasinoDelta(userId, delta, description) {
   if (delta > 0) return addBalance(userId, delta, description);
   if (delta < 0) return removeBalance(userId, -delta, description);
@@ -638,11 +647,12 @@ async function playRouletteGame(ctx) {
       "Ungültige Wettart. Nutze: `red`, `black`, `even`, `odd`, eine Zahl (0–36), `1-18` oder `19-36`.",
     );
   }
-  const balance = await applyCasinoDelta(ctx.userId, outcome.payout, "Casino Roulette");
+  const finalPayout = outcome.payout > 0 ? outcome.payout * getBoosterMultiplier("money") : outcome.payout;
+  const balance = await applyCasinoDelta(ctx.userId, finalPayout, "Casino Roulette");
   const emoji =
     spin === 0 ? ":green_circle:" : ROULETTE_RED.has(spin) ? ":red_circle:" : ":black_circle:";
   console.log(
-    `<@${ctx.userId}> hat im Roulette ${Math.abs(outcome.payout)} Kekse ${outcome.payout > 0 ? "gewonnen" : "verloren"}.`,
+    `<@${ctx.userId}> hat im Roulette ${Math.abs(finalPayout)} Kekse ${finalPayout > 0 ? "gewonnen" : "verloren"}.`,
   );
   return ctx.reply({
     embeds: [
@@ -651,7 +661,7 @@ async function playRouletteGame(ctx) {
         bet: ctx.bet,
         headline: `**${emoji} ${spin}**`,
         detail: `Deine Wette: ${outcome.desc}`,
-        ...casinoResult(outcome.payout),
+        ...casinoResult(finalPayout),
         balance,
       }),
     ],
@@ -664,10 +674,10 @@ async function playCoinflipGame(ctx) {
   }
   const flip = Math.random() < 0.5 ? "heads" : "tails";
   const won = flip === choice;
-  const payout = won ? ctx.bet : -ctx.bet;
+  const payout = won ? ctx.bet * getBoosterMultiplier("money") : -ctx.bet;
   const balance = await applyCasinoDelta(ctx.userId, payout, "Casino Coinflip");
   console.log(
-    `<@${ctx.userId}> hat im Coinflip ${ctx.bet} Kekse ${won ? "gewonnen" : "verloren"}.`,
+    `<@${ctx.userId}> hat im Coinflip ${Math.abs(payout)} Kekse ${won ? "gewonnen" : "verloren"}.`,
   );
   return ctx.reply({
     embeds: [
@@ -684,6 +694,9 @@ async function playCoinflipGame(ctx) {
 }
 async function playSlotGame(ctx) {
   const result = playSlot(ctx.bet);
+  if (result.payout > 0) {
+    result.payout *= getBoosterMultiplier("money");
+  }
   const balance = await applyCasinoDelta(ctx.userId, result.payout, "Casino Slot");
   console.log(
     `<@${ctx.userId}> hat die Slotmaschine gespielt (${result.payout} Kekse).`,
