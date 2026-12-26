@@ -41,17 +41,10 @@ export async function silvester2026(client) {
   const buildPanel = (now = Date.now()) => {
     const phase = getPhase(now);
     const countdown = phase === "open" || phase === "closed" ? "00:00:00" : formatCountdown(now);
-    const statusText = phase === "waiting"
-      ? "Der Countdown startet am **31.12. um 00:00 Uhr**."
-      : phase === "countdown"
-        ? "Um **00:00 Uhr** wird der Button für **1 Stunde** freigeschaltet."
-        : phase === "open"
-          ? "**Frohes neues Jahr 2027!** Hole dir jetzt bis **01:00 Uhr** deine Belohnung ab."
-          : "Die Silvester-Aktion ist beendet.";
     const embed = new EmbedBuilder()
       .setColor(EMBED_COLOR)
       .setTitle("🎆 Silvester 2026")
-      .setDescription(`${statusText}\n\n# \u2800\u2800\u2800\u2800${countdown}\n\u200B`)
+      .setDescription(`\n# \u2800\u2800\u2800\u2800${countdown}\n\u200B`)
       .setFooter({ text: "Kekse Bot | Silvester 2026" });
     const button = new ButtonBuilder()
       .setCustomId(CUSTOM_ID)
