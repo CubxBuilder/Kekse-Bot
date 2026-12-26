@@ -347,7 +347,7 @@ async function sendCreditDm(user, request) {
   const embed = new EmbedBuilder()
     .setColor(EMBED_COLOR)
     .setTitle(`Gutschrift #${request.id}`)
-    .setDescription
+    .setDescription(
       `**Moderator:** <@${request.modId}> (${request.modName})\n**User:** <@${request.userId}> (${request.userName})\n**Anzahl:** +${formatNumber(request.amount)} Kekse\n**Neuer Kontostand:** ${formatNumber(request.newBalance || 0)} Kekse\n**Beschreibung:** ${request.description || "Keine"}\n**Erstellt:** <t:${Math.floor(request.createdAt / 1000)}:F>\n**Fehler im Log:** ${request.errors.length ? "Ja (Anhang)" : "Nein"}`,
     )
     .addFields(
