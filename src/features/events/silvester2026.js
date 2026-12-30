@@ -21,28 +21,49 @@ export async function silvester2026(client) {
   const START_AT = Date.parse("2026-12-31T00:00:00+01:00");
   const OPEN_AT = Date.parse("2027-01-01T00:00:00+01:00");
   const CLOSE_AT = Date.parse("2027-01-01T01:00:00+01:00");
-  const OPEN_UNIX = Math.floor(OPEN_AT / 1000);
   const PANEL_KEY = "silvester2026_panel";
   const CUSTOM_ID = "silvester2026_claim";
   const MAX_TIMEOUT = 2147483647;
+  const FINAL_SECONDS_WINDOW_MS = 60 * 1000;
   const getPhase = (now) => {
     if (now < START_AT) return "waiting";
     if (now < OPEN_AT) return "countdown";
     if (now < CLOSE_AT) return "open";
     return "closed";
   };
+  const formatCountdown = (now) => {
+    const phase = getPhase(now);
+    if (phase === "waiting") return { text: "--:--:--", sub: "" };
+    if (phase === "open" || phase === "closed") return { text: "00:00:00", sub: "" };
+    const remainingMs = Math.max(0, OPEN_AT - now);
+    if (remainingMs <= FINAL_SECONDS_WINDOW_MS) {
+      const totalSeconds = Math.ceil(remainingMs / 1000);
+      const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, "0");
+      const seconds = String(totalSeconds % 60).padStart(2, "0");
+      return { text: `00:${minutes}:${seconds}`, sub: "" };
+    }
+    const totalMinutes = Math.ceil(remainingMs / 60000);
+    const hours = String(Math.floor(totalMinutes / 60)).padStart(2, "0");
+    const minutes = String(totalMinutes % 60).padStart(2, "0");
+    return { text: `${hours}:${minutes}`, sub: "-# Std. : Min.\n" };
+  };
+  const getNextCountdownDelay = (now) => {
+    const remainingMs = Math.max(0, OPEN_AT - now);
+    if (remainingMs === 0) return 0;
+    if (remainingMs <= FINAL_SECONDS_WINDOW_MS) {
+      const totalSeconds = Math.ceil(remainingMs / 1000);
+      return Math.max(50, remainingMs - (totalSeconds - 1) * 1000);
+    }
+    const totalMinutes = Math.ceil(remainingMs / 60000);
+    return Math.max(50, remainingMs - (totalMinutes - 1) * 60000);
+  };
   const buildPanel = (now = Date.now()) => {
     const phase = getPhase(now);
-    let description = "# \u2800\u2800--:--:--\n\u200B";
-    if (phase === "countdown") {
-      description = `# \u2800\u2800<t:${OPEN_UNIX}:R>\n-# <t:${OPEN_UNIX}:F>\n\u200B`;
-    } else if (phase === "open" || phase === "closed") {
-      description = "# \u2800\u280000:00:00\n\u200B";
-    }
+    const { text, sub } = formatCountdown(now);
     const embed = new EmbedBuilder()
       .setColor(EMBED_COLOR)
       .setTitle("🎆 Silvester 2026")
-      .setDescription(description)
+      .setDescription(`# \u2800\u2800${text}\n${sub}\u200B`)
       .setFooter({ text: "Kekse Bot | Silvester 2026" });
     const button = new ButtonBuilder()
       .setCustomId(CUSTOM_ID)
@@ -56,7 +77,6 @@ export async function silvester2026(client) {
   };
   let timeoutId = null;
   let editing = false;
-  let pendingUpdate = false;
   let lastKey = "";
   let cachedMessage = null;
   const resolveMessage = async () => {
@@ -70,13 +90,11 @@ export async function silvester2026(client) {
     return cachedMessage;
   };
   const updatePanel = async () => {
-    if (editing) {
-      pendingUpdate = true;
-      return;
-    }
+    if (editing) return;
     const now = Date.now();
     const phase = getPhase(now);
-    const renderKey = phase;
+    const { text } = formatCountdown(now);
+    const renderKey = `${phase}:${text}`;
     if (renderKey === lastKey) return;
     const message = await resolveMessage();
     if (!message) return;
@@ -88,10 +106,6 @@ export async function silvester2026(client) {
       if (error?.code === 10008) cachedMessage = null;
     } finally {
       editing = false;
-      if (pendingUpdate) {
-        pendingUpdate = false;
-        updatePanel().catch(noop);
-      }
     }
   };
   const clearTimers = () => {
@@ -100,37 +114,43 @@ export async function silvester2026(client) {
       timeoutId = null;
     }
   };
-  const schedule = () => {
+  const schedule = async () => {
     clearTimers();
     const now = Date.now();
     const phase = getPhase(now);
     if (phase === "waiting") {
-      timeoutId = setTimeout(schedule, Math.min(Math.max(50, START_AT - now), MAX_TIMEOUT));
+      await updatePanel().catch(noop);
+      timeoutId = setTimeout(schedule, Math.min(Math.max(50, START_AT - Date.now()), MAX_TIMEOUT));
       return;
     }
     if (phase === "countdown") {
-      updatePanel().catch(noop);
-      timeoutId = setTimeout(schedule, Math.min(Math.max(50, OPEN_AT - now), MAX_TIMEOUT));
+      await updatePanel().catch(noop);
+      const current = Date.now();
+      if (current >= OPEN_AT) {
+        timeoutId = setTimeout(schedule, 50);
+        return;
+      }
+      timeoutId = setTimeout(schedule, Math.min(getNextCountdownDelay(current), MAX_TIMEOUT));
       return;
     }
     if (phase === "open") {
-      updatePanel().catch(noop);
-      timeoutId = setTimeout(schedule, Math.min(Math.max(50, CLOSE_AT - now), MAX_TIMEOUT));
+      await updatePanel().catch(noop);
+      timeoutId = setTimeout(schedule, Math.min(Math.max(50, CLOSE_AT - Date.now()), MAX_TIMEOUT));
       return;
     }
-    updatePanel().catch(noop);
+    await updatePanel().catch(noop);
   };
-  await updatePanel().catch(noop);
-  schedule();
+  await schedule();
   const messageHandler = async (msg) => {
     if (msg.author.bot || !msg.guild || msg.content.trim() !== "!setup_silvester2026") return;
     const existing = await dbGet("economy", PANEL_KEY);
     if (existing) return msg.reply("Ein Silvester-Panel wurde bereits erstellt.");
-    const panel = await msg.channel.send(buildPanel(Date.now()));
+    const now = Date.now();
+    const panel = await msg.channel.send(buildPanel(now));
     cachedMessage = panel;
-    lastKey = "";
+    lastKey = `${getPhase(now)}:${formatCountdown(now).text}`;
     await dbSet("economy", PANEL_KEY, { channelId: msg.channel.id, messageId: panel.id });
-    schedule();
+    schedule().catch(noop);
     await msg.reply("Ein neues Silvester-Panel wurde erstellt.");
   };
   const buttonHandler = async (interaction) => {
