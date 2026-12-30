@@ -45,7 +45,7 @@ export async function silvester2026(client) {
     const totalMinutes = Math.ceil(remainingMs / 60000);
     const hours = String(Math.floor(totalMinutes / 60)).padStart(2, "0");
     const minutes = String(totalMinutes % 60).padStart(2, "0");
-    return { text: `${hours}:${minutes}`, sub: "-# Std. : Min.\n" };
+    return { text: `${hours}:${minutes}`, sub: "" };
   };
   const getNextCountdownDelay = (now) => {
     const remainingMs = Math.max(0, OPEN_AT - now);
